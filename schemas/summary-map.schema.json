@@ -1,0 +1,71 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "LiangshengSummaryMap",
+  "description": "每日复盘 SVG 思维导图（2048×1180）输入 JSON 结构，供 `studymate summary-map` 消费。",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "eyebrow": { "type": "string" },
+    "title": { "type": "string" },
+    "subtitle": { "type": "string" },
+    "status": { "type": "string" },
+    "description": { "type": "string" },
+    "core_label": { "type": "string" },
+    "core_title": { "type": "string" },
+    "core": { "type": "string", "description": "core_title 的简化别名" },
+    "center": { "type": "string", "description": "core_title 的别名" },
+    "core_subtitle": { "type": "string" },
+    "core_sub": { "type": "string", "description": "core_subtitle 的简化别名" },
+    "center_sub": { "type": "string", "description": "core_subtitle 的别名" },
+    "core_foot": { "type": "string" },
+    "workload": { "type": "string" },
+    "error_count": { "type": "integer", "minimum": 0 },
+    "legend": { "type": "string" },
+    "note_legend": { "type": "string" },
+    "footer": { "type": "string" },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "number": { "type": "integer", "minimum": 1 },
+          "label": { "type": "string" },
+          "mistake": { "type": "string" },
+          "fix": { "type": "string" }
+        }
+      }
+    },
+    "branches": {
+      "type": "array",
+      "description": "1 至 6 条复盘分支（上限 6 条由 studymate summary-map 在代码层校验）",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "side": { "type": "string", "enum": ["left", "right"] },
+          "category": { "type": "string" },
+          "title": { "type": "string" },
+          "subtitle": { "type": "string" },
+          "rule": { "type": "string" },
+          "detail": { "type": "string" },
+          "items": { "type": "array", "items": { "type": "string" } },
+          "check": { "type": "string" },
+          "check_fix": { "type": "string" },
+          "error": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "number": { "type": "integer", "minimum": 1 },
+              "label": { "type": "string" },
+              "mistake": { "type": "string" },
+              "fix": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": ["branches"]
+}

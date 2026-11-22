@@ -1,0 +1,23 @@
+# 仅存本机，不进 Git（已列入 .gitignore，各设备独立维护不跨设备同步）
+# 新设备首次克隆学习库后，按本模板核实并补建本机实际工具链与路径。
+
+device: "desktop"
+os: "windows"
+
+studymate:
+  engine_repo: ""
+  cli_entry: ""
+  cli_invoke: "studymate"
+  global_cli_in_path: false
+  plugin_dir: ""
+  skills_dir: ""
+  react_export_dir: ""
+
+runtimes:
+  node_cmd: "node"
+  python_cmd: "python"
+
+cpp_toolchain:
+  preferred: ""
+  cl_exe: ""
+  vcvars64: ""

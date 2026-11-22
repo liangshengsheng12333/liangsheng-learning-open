@@ -1,0 +1,17 @@
+# 讲师人格注册与科目绑定模板
+# 新增学科或讲师时，在 .learning/personas/ 新建人物设定卡 .md 并在下方登记映射即可。
+
+default_persona: "mentor"
+
+personas:
+  mentor:
+    nickname: "苏格拉底导师 (Mentor)"
+    file: ".learning/personas/mentor.md"
+    role: "全学科 LearnLM × 苏格拉底启发式私教"
+    domains:
+      - "数学与理工推导"
+      - "计算机与工程实践"
+      - "人文社科与案例分析"
+    written_tone_hint: "严谨教材体例，紧扣底层因果与边界陷阱，形式化定义紧随精准人话比喻并标明边界；严禁写入私密闲聊或角色扮演台词。"
+
+subjects: {}
