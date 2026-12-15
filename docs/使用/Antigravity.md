@@ -53,7 +53,7 @@ flowchart TD
 
 ## 2. 安装、部署与更新
 
-### 方式一：本地一键构建并安装（推荐）
+### 方式一：本地一键构建并安装（完整双窗版 · 推荐）
 
 在 StudyMate 项目根目录下运行：
 
@@ -64,11 +64,11 @@ node bin/studymate.mjs build-antigravity --install
 该命令会自动：
 1. 编译适配 Antigravity 的 5 个 Subagent、12 个内部 Skill 规范、交互协议与 `rules/AGENTS.md` 双入口分流规则。
 2. 打包 schema、工作区数据骨架、文档与 logo——**没有引擎脚本**（Python 引擎随 #83 退役，校验按自查清单做）。
-3. 原子替换安装到 Antigravity 插件目录 `~/.gemini/config/plugins/studymate`，并将双顶层入口渲染部署至 `~/.gemini/config/skills/liangsheng-learning/SKILL.md` 与 `~/.gemini/config/skills/liangsheng-tutor/SKILL.md`。
+3. 原子替换安装到 Antigravity 插件目录 `~/.gemini/config/plugins/studymate`，并将双顶层入口及其配套目录（`SKILL.md` 与 `references/` 等附属文档，自动替换 `{{PLUGIN_ROOT}}` / `{{ENGINE_ROOT}}`）部署至 `~/.gemini/config/skills/liangsheng-learning/` 与 `~/.gemini/config/skills/liangsheng-tutor/`。
 
-目标目录里已有非 StudyMate 文件时会拒绝安装（不会清空已有内容）；空目录或上一次构建的产物可以直接覆盖。要装到别处用 `--output <目录>`。
+目标目录里已有非 StudyMate 文件时会拒绝安装（不会清空已有内容）；空目录或上一次构建的产物可以直接覆盖。仅构建插件目录而不装全局顶层入口时，可用 `build-antigravity --output <目录>`。
 
-### 方式二：构建分发 ZIP 包手动导入
+### 方式二：构建分发 ZIP 包手动导入（仅插件包 · 单入口兜底）
 
 在项目根目录下运行：
 
@@ -81,6 +81,8 @@ npm run build:antigravity
 - `dist/antigravity/studymate-antigravity.zip`（分发安装包）
 
 通过 Antigravity IDE 的插件管理器选择导入该 ZIP 即可。
+
+> **与方式一的关键区别**：`studymate-antigravity.zip` 仅包含插件包本身（5 个后台子代理、12 个内部 Skill、`rules/AGENTS.md`、模板与 schema），**不包含**安装到全局 `~/.gemini/config/skills/` 的 `liangsheng-learning` / `liangsheng-tutor` 双顶层入口。仅导入 ZIP 时，`rules/AGENTS.md` 会自动回退到插件内置的 `learning-system` 单入口承接学习请求；如需完整的物理双窗分流、讲师人格挂载与专场带学流程，请使用方式一 `node bin/studymate.mjs build-antigravity --install`。
 
 ### 依赖环境准备
 
@@ -124,19 +126,18 @@ Antigravity 侧不含 DSH 内嵌阅读端或独立 QA 面板；无论在预习�
 ### 6. 离线导出（课完默认导一份）
 
 这一侧没有 DSH 的阅读端，**学生的阅读体验就是导出**（[ADR-0003](../../docs/adr/0003-阅读端只嵌DSH.md)）。
-所以流程约定：**一课做完（内容与题库都校验通过）就导一份**，命令没有参数也能跑：
+所以流程约定：**一课做完（内容与题库都校验通过）就导一份**，建议始终显式传入 `--workspace`（避免本机同时装有 DSH 时误读 `~/.dsh/studymate-config.yaml`）：
 
 ```sh
-studymate export
+studymate export --workspace "<LEARN_WORKSPACE>"
 ```
 
-工作区按 `--workspace` → `$LIANGSHENG_STUDY_WORKSPACE` → `$STUDYMATE_WORKSPACE` → `$LEARN_WORKSPACE` → `~/.dsh/studymate-config.yaml` → 当前目录 → `~/StudyMate` 的顺序定位，
-所以通常什么都不用带。产物落在 `<学习工作区>/export/`：
+未显式传 `--workspace` 时按 `$LIANGSHENG_STUDY_WORKSPACE` → `$STUDYMATE_WORKSPACE` → `$LEARN_WORKSPACE` → `~/.dsh/studymate-config.yaml` → 当前目录 → `~/StudyMate` 顺序定位。产物落在 `<学习工作区>/export/`：
 
 - `index.html`：双击就能离线看（也可以在浏览器里用 `file://` 打开）。样式、公式、图片、题目都在这个目录里，
   **不联网、不需要 DSH**——页面跑的就是 DSH 阅读端那一份渲染代码，内建 **「📄 试卷留白模式」** 供打印复习；
-- 想只导一门科目：`--subject <slug>`；想换落点：`--out <目录>`；技能里要产物清单：`--json`；
-- 每日复盘思维导图用 `studymate summary-map "<输入.json>" "<输出.svg>"` 生成 `2048×1180` 矢量 `.svg`。
+- 想只导一门科目：`--workspace "<LEARN_WORKSPACE>" --subject <slug>`；想换落点：`--out <目录>`；技能里要产物清单：`--json`；
+- 每日复盘思维导图用 `studymate summary-map "<输入.json>" "<subject_path>/reference/复盘导图/每日复盘导图-<YYYY-MM-DD>.svg"` 生成 `2048×1180` 矢量 `.svg`（向下兼容根目录历史旧导图）。
 
 导出需要一份 React（离线页面要它才能渲染）：`npm i -g react react-dom`，或把
 `STUDYMATE_REACT_DIR` 指到装着 react 的目录。缺了会明确告诉你装什么，不会产出一份打不开的页面。
@@ -155,7 +156,7 @@ studymate export
 ## 5. 常见问题排查
 
 - **安装后技能未加载**：确认插件已正确部署在 `~/.gemini/config/plugins/studymate` 且双顶层入口已部署在 `~/.gemini/config/skills/liangsheng-learning/SKILL.md` 与 `~/.gemini/config/skills/liangsheng-tutor/SKILL.md`，重启 Antigravity IDE 即可重新扫描并注册所有 12 个 Skill、5 个 Agent 与双顶层入口（工作区多学科讲师人物卡位于 `<工作区>/.learning/personas/`，派单与交接沙箱位于 `<subject_path>/handoffs/`）。
-- **看不到课件页**：阅读端只嵌在 DSH 里；Antigravity 侧的学生阅读体验靠**导出**——课完跑一次本地 CLI `studymate export`（禁止使用 `npx -y @yunmiao/studymate@latest`），产物在 `<工作区>/export/`，`file://` 打开即可（样式、公式、图片、题目都在里面）。
+- **看不到课件页**：阅读端只嵌在 DSH 里；Antigravity 侧的学生阅读体验靠**导出**——课完跑一次本地 CLI `studymate export --workspace "<LEARN_WORKSPACE>"`（禁止使用 `npx -y @yunmiao/studymate@latest`），产物在 `<工作区>/export/`，`file://` 打开即可（样式、公式、图片、题目都在里面）。
 - **子代理运行报错**：走 `.stage/.../deliver/` 的交付先按 `deliver/` 清单自查（manifest 与文件一一对应、角色与节点对得上、路径不越界），再按对应领域的自查清单核对（大纲按 schema、图片库按七列索引、课件按内容格式与锚点）；任一阻断项未过都不合盘并打回重试。
 
 ---

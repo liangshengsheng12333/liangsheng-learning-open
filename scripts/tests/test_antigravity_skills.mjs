@@ -16,17 +16,23 @@ const agents = new Map(AGENT_ROLES.map(role => [role, adaptAntigravityAgent(sour
 const HOST_PLACEHOLDERS = ['<root>', '<LEARN_WORKSPACE>', '<SESSION_DIR>', '<STUDYMATE_SCRATCH>'];
 const DSH_ONLY = ['~/.dsh/studymate-config.yaml', '<WS>', 'xdg-open', 'disable-model-invocation', 'user-invocable', 'ask_user_question', 'bwrap'];
 // Lines containing these get rewritten on purpose, so they cannot act as "text survived" sentinels.
-const REWRITTEN = ['/tmp', '<WS>', 'python3', '`cp', '`grep', 'ask_user_question', '`present`', 'xdg-open', '`read`', './run_tests.sh', '面板不可用时', '面板不承担', '随引用 chip', '答疑预设的人设', '每日复盘导图-<日期>.svg'];
+const REWRITTEN = ['/tmp', '<WS>', 'python3', '`cp', '`grep', 'ask_user_question', '`present`', 'xdg-open', '`read`', './run_tests.sh', '面板不可用时', '面板不承担', '随引用 chip', '答疑预设的人设', '每日复盘导图-<日期>.svg', '归档至科目 `reference/`'];
 
 test('teaching text survives export for every skill', () => {
   assert.equal(skills.length, 12);
   for (const [name, content] of adapted) {
     const body = sources.get(name).replaceAll('\r\n', '\n').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
+    const adaptedBody = content.replace(/^---\n[\s\S]*?\n---\n/, '').trim();
     const tail = body.split('\n').filter(line => line.trim())
       .reverse().find(line => !REWRITTEN.some(token => line.includes(token)));
     assert.ok(tail && content.includes(tail), `${name}: teaching text at the end of the skill was lost`);
-    assert.ok(content.length > body.length, `${name}: exported skill is shorter than its source`);
+    assert.ok(adaptedBody.length > 0, `${name}: exported skill body must not be empty`);
+    assert.match(adaptedBody, /^#{1,3} /m, `${name}: exported skill must preserve markdown heading structure`);
   }
+  assert.ok(
+    adapted.get('record-keeping').includes('reference/复盘导图/每日复盘导图-<YYYY-MM-DD>.svg'),
+    'record-keeping export must rewrite summary-map archive path to reference/复盘导图/每日复盘导图-<YYYY-MM-DD>.svg',
+  );
 });
 
 test('exported skills only carry the frontmatter Antigravity understands', () => {

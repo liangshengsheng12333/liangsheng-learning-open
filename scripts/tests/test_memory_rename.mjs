@@ -81,8 +81,13 @@ test('#189/#190 模板：带注释的空骨架，画像三节的条目与改名�
   for (const [section, entries] of Object.entries(SKELETON)) {
     const value = parsed[section];
     if (entries.length === 0) {
-      // #190：「积累」是「一条 = 中文键 + 一句话」的映射，空骨架就是空映射（不是空列表）
-      assert.deepEqual(value, {}, `「${section}」要是一个空映射（骨架是空的）`);
+      // #190：「积累」是「一条 = 中文键 + 一句话」的块映射头（不写 `{}`，避免首次缩进追加触发 YamlParseError）
+      assert.equal(Array.isArray(value), false, `「${section}」不能是空列表`);
+      assert.equal(value, null, `「${section}」应为空块映射头（parseYaml 解析为 null，骨架是空的）`);
+      assert.match(text, new RegExp(`^${section}:\\s*$`, 'm'), `「${section}」模板行应为空块映射头 \`${section}:\``);
+      const appended = `${text.replace(/\s*$/, '')}\n  探针记录: 首次缩进追加可被直接解析。\n`;
+      const parsedAppended = parseYaml(appended, { file: `templates/records/${NEW_NAME}` });
+      assert.equal(parsedAppended[section]?.['探针记录'], '首次缩进追加可被直接解析。', `在「${section}:」下直接追加缩进键后应能被 parseYaml() 干净解析`);
       continue;
     }
     assert.deepEqual(Object.keys(value), entries, `「${section}」下的条目标题与改名前一致`);

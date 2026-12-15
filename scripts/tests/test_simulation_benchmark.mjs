@@ -408,8 +408,9 @@ test('第 2 轮：极限边界、对抗异常与定性熔断深度穿透模拟',
       assert.equal(blocked.to, '学习中');
     }
     const tutorSkill = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-tutor/SKILL.md'), 'utf8');
-    assert.match(tutorSkill, /蒙猜/);
-    assert.match(tutorSkill, /定性熔断与降维重拆/);
+    assert.match(tutorSkill, /先讲懂再追问（废除课前盲猜）/);
+    assert.match(tutorSkill, /因果断裂/);
+    assert.match(tutorSkill, /双档补救（同卡点上限 2 轮）/);
   });
 
   // 2.2 派单卡、多切片断点与同前缀节点精准隔离归档闭环
@@ -773,10 +774,11 @@ total_parts: ["full"]
     assert.equal(auditGitCommand('git push -u origin feature').safe, false);
 
     const learningSkill = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-learning/SKILL.md'), 'utf8');
+    const dispatchRef = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-learning/references/dispatch-and-sync.md'), 'utf8');
     const tutorSkill = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-tutor/SKILL.md'), 'utf8');
-    assert.match(learningSkill, /push -u origin HEAD:main/);
-    assert.match(learningSkill, /严禁执行 `git push`/);
-    assert.match(tutorSkill, /绝对禁碰 Git/);
+    assert.match(dispatchRef, /push -u origin HEAD:main/);
+    assert.match(learningSkill, /未经用户明确发出推送口令严禁 `git push`/);
+    assert.match(tutorSkill, /严禁执行任何 Git 命令/);
   });
 });
 
@@ -794,19 +796,19 @@ test('维度 1：双窗架构与入口分流守卫 (20分)', t => {
 
   const tutorSkill = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-tutor/SKILL.md'), 'utf8');
   runCheck(FINAL_SCORE_CARD.dim1, '授课窗权限锁死', 4, () => {
-    assert.match(tutorSkill, /仅允许写入.*handoffs\//);
-    assert.match(tutorSkill, /严禁创建、编辑或覆盖.*progress\.yaml/);
-    assert.match(tutorSkill, /绝对禁碰 Git/);
+    assert.match(tutorSkill, /仅限 `<subject_path>\/handoffs\/`/);
+    assert.match(tutorSkill, /严禁改动 `progress\.yaml`/);
+    assert.match(tutorSkill, /严禁执行任何 Git 命令/);
   });
 
   const learningSkill = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-learning/SKILL.md'), 'utf8');
-  runCheck(FINAL_SCORE_CARD.dim1, '废除旧口径与机械脚标', 4, () => {
-    assert.match(learningSkill, /废止「交互断点」/);
-    assert.match(learningSkill, /禁止每轮机械附带 `\*\*下一步\*\*：` 脚标/);
+  runCheck(FINAL_SCORE_CARD.dim1, '物理分窗与取消机械脚标', 4, () => {
+    assert.match(learningSkill, /所有正课带学 100% 签发派单卡交独立新窗 `\/liangsheng-tutor`/);
+    assert.match(learningSkill, /双窗一律取消机械 `\*\*下一步\*\*：` 脚标/);
   });
 
   runCheck(FINAL_SCORE_CARD.dim1, '本地 CLI 与防 npx 劫持', 4, () => {
-    assert.match(learningSkill, /禁止使用 `npx -y @yunmiao\/studymate@latest` 劫持覆盖本地强化版/);
+    assert.match(learningSkill, /严禁用 `npx -y @yunmiao\/studymate@latest`/);
     assert.match(learningSkill, /studymate export/);
   });
 
@@ -823,25 +825,29 @@ test('维度 1：双窗架构与入口分流守卫 (20分)', t => {
 
 test('维度 2：备课调度与派单沙箱闭环 (20分)', t => {
   const learningSkill = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-learning/SKILL.md'), 'utf8');
+  const dispatchRef = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-learning/references/dispatch-and-sync.md'), 'utf8');
   runCheck(FINAL_SCORE_CARD.dim2, '编委 5 子代理调度节奏', 4, () => {
     assert.match(learningSkill, /5 子代理编委调度/);
   });
 
   runCheck(FINAL_SCORE_CARD.dim2, '讲义口吻注入与小传隔离', 4, () => {
     assert.match(learningSkill, /written_tone_hint/);
-    assert.match(learningSkill, /不传递完整的私人小传 `persona_file` 以免风格串味/);
+    assert.match(learningSkill, /严禁透传 `persona_file`/);
   });
 
   runCheck(FINAL_SCORE_CARD.dim2, '派单卡规范性与自足性', 4, () => {
-    const requiredFields = ['workspace', 'subject', 'subject_path', 'lesson_number', 'node_id', 'kind', 'part', 'total_parts', 'persona', 'persona_file'];
+    const match = dispatchRef.match(/```markdown\n---\n([\s\S]*?)\n---\n/);
+    assert.ok(match, 'dispatch-and-sync.md 缺少标准派单卡 frontmatter 模板');
+    const parsed = parseYaml(match[1], { file: 'dispatch-and-sync.md' });
+    const requiredFields = ['dispatch_id', 'workspace', 'subject', 'subject_path', 'lesson_number', 'node_id', 'kind', 'part', 'total_parts', 'handoff_batch', 'persona', 'persona_file'];
     for (const field of requiredFields) {
-      assert.ok(learningSkill.includes(`\n${field}:`), `派单卡模板缺少: ${field}`);
+      assert.ok(Object.hasOwn(parsed, field), `派单卡模板缺少: ${field}`);
     }
   });
 
   runCheck(FINAL_SCORE_CARD.dim2, '切窗粒度评估', 4, () => {
-    assert.match(learningSkill, /整课 1 窗（`part: full`）/);
-    assert.match(learningSkill, /多切片拆窗/);
+    assert.match(learningSkill, /part: full/);
+    assert.match(learningSkill, /拆分为 `p1`\/`p2`[\s\S]*handoff_batch/);
   });
 
   runCheck(FINAL_SCORE_CARD.dim2, '课本与试卷留白打印模式真实 CLI 链路', 4, () => {
@@ -861,58 +867,68 @@ test('维度 2：备课调度与派单沙箱闭环 (20分)', t => {
 
 test('维度 3：专场带学六关与教学质量 (25分)', () => {
   const tutorSkill = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-tutor/SKILL.md'), 'utf8');
+  const tutorVisRef = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-tutor/references/visualization.md'), 'utf8');
+  const tutorHandoffRef = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-tutor/references/handoff-template.md'), 'utf8');
   runCheck(FINAL_SCORE_CARD.dim3, '第1关开课门禁与超纲界线', 5, () => {
-    assert.match(tutorSkill, /首轮确认门禁（未获确认绝不开讲）/);
-    assert.match(tutorSkill, /超纲自控界线/);
+    assert.match(tutorSkill, /首轮开课门禁（硬阻塞）/);
+    assert.match(tutorSkill, /首轮只核对不开讲/);
+    assert.match(tutorSkill, /超纲界线/);
   });
 
-  runCheck(FINAL_SCORE_CARD.dim3, '第2关滚雪球抽测规范', 4, () => {
+  runCheck(FINAL_SCORE_CARD.dim3, '第2关前置回顾规范', 4, () => {
     assert.match(tutorSkill, /逐题单出/);
-    assert.match(tutorSkill, /结构化明示跳过条件/);
+    assert.match(tutorSkill, /跳过条件/);
   });
 
-  runCheck(FINAL_SCORE_CARD.dim3, '第3关 LearnLM 单点推进与双轨解码', 4, () => {
-    assert.match(tutorSkill, /每轮只推进 1 个微概念.*轻量直觉预测/);
+  runCheck(FINAL_SCORE_CARD.dim3, '第3关单点推进与具体样例优先', 4, () => {
+    assert.match(tutorSkill, /每轮围绕 1 个微目标/);
     assert.match(tutorSkill, /严禁自问自答/);
-    assert.match(tutorSkill, /双轨解码.*人话版/);
+    assert.match(tutorSkill, /具体样例优先/);
+    assert.match(tutorVisRef, /真术语与白话并行/);
   });
 
-  runCheck(FINAL_SCORE_CARD.dim3, '第4关随堂反馈与定性熔断', 4, () => {
-    assert.match(tutorSkill, /固定三段式强反馈/);
-    assert.match(tutorSkill, /百分制打分与精准诊断/);
-    assert.match(tutorSkill, /定性熔断与降维重拆/);
+  runCheck(FINAL_SCORE_CARD.dim3, '第4关互动三分级与双档补救', 4, () => {
+    assert.match(tutorSkill, /废除随堂 0–100 伪评分/);
+    assert.match(tutorSkill, /`过关` \/ `缺边界` \/ `因果断裂`/);
+    assert.match(tutorSkill, /双档补救（同卡点上限 2 轮）/);
   });
 
   runCheck(FINAL_SCORE_CARD.dim3, '第5关多模态可视化规范', 4, () => {
-    assert.match(tutorSkill, /废除远古 ASCII 字符画/);
+    assert.match(tutorSkill, /严禁使用 ASCII 字符画/);
     assert.match(tutorSkill, /generative_ui/);
+    assert.match(tutorVisRef, /<agent-embed/);
   });
 
   runCheck(FINAL_SCORE_CARD.dim3, '第6关沙箱交接契约', 4, () => {
-    assert.match(tutorSkill, /handoffs\/.*-handoff\.md/);
-    assert.match(tutorSkill, /handoffs\/.*-checkpoint\.md/);
+    assert.match(tutorSkill, /<subject_path>\/handoffs\//);
+    assert.match(tutorSkill, /-handoff\.md/);
+    assert.match(tutorSkill, /-checkpoint\.md/);
+    assert.match(tutorHandoffRef, /status: completed/);
   });
 });
 
 test('维度 4：交接归档与双轨沉淀闭环 (20分)', t => {
   const learningSkill = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-learning/SKILL.md'), 'utf8');
-  runCheck(FINAL_SCORE_CARD.dim4, '真实证据核验', 5, () => {
-    assert.match(learningSkill, /核验交接证据/);
-    assert.match(learningSkill, /严禁凭空补账/);
+  const dispatchRef = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-learning/references/dispatch-and-sync.md'), 'utf8');
+  runCheck(FINAL_SCORE_CARD.dim4, '真实证据核验与先验后档门禁', 5, () => {
+    assert.match(learningSkill, /严禁先移 `archive\/` 再核验/);
+    assert.match(learningSkill, /handoff-check/);
+    assert.match(learningSkill, /绝不归档/);
   });
 
   runCheck(FINAL_SCORE_CARD.dim4, '确定性归档迁移与断点清理', 5, () => {
-    assert.match(learningSkill, /status:\s*completed[\s\S]*handoffs\/archive\//);
-    assert.match(learningSkill, /已被本次终稿取代的同切片所有断点稿/);
+    assert.match(learningSkill, /handoff-apply[\s\S]*handoffs\/archive\//);
+    assert.match(learningSkill, /结转断点/);
+    assert.match(dispatchRef, /ok=false 时绝不归档/);
   });
 
   runCheck(FINAL_SCORE_CARD.dim4, '进度置位与实验课级联', 5, () => {
-    assert.match(learningSkill, /total_parts.*全部切片均已[\s\S]*completed[\s\S]*已学完/);
-    assert.match(learningSkill, /kind === "实验"[\s\S]*verified_prerequisites[\s\S]*prerequisites/);
+    assert.match(learningSkill, /total_parts` 全部切片通关[\s\S]*已学完/);
+    assert.match(learningSkill, /verified_prerequisites[\s\S]*级联前置置 `已学完`/);
   });
 
   runCheck(FINAL_SCORE_CARD.dim4, '错题本去重与 summary-map CLI 实测', 5, () => {
-    assert.match(learningSkill, /入账同一[\s\S]*增量更新而非重复追加两条/);
+    assert.match(learningSkill, /去重更新 `misconceptions\.yaml`[\s\S]*reference\/错题本\.md/);
     assert.match(learningSkill, /studymate summary-map/);
     const sampleJsonPath = path.join(root, 'scripts/good-learning/summary-map.json');
     const sampleData = JSON.parse(fs.readFileSync(sampleJsonPath, 'utf8'));
@@ -932,23 +948,24 @@ test('维度 4：交接归档与双轨沉淀闭环 (20分)', t => {
 
 test('维度 5：真实用户环境适配与 Git 安全 (15分)', () => {
   const learningSkill = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-learning/SKILL.md'), 'utf8');
+  const dispatchRef = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-learning/references/dispatch-and-sync.md'), 'utf8');
   runCheck(FINAL_SCORE_CARD.dim5, '工作区仲裁与空白降级', 5, () => {
     assert.match(learningSkill, /LIANGSHENG_STUDY_WORKSPACE/);
     assert.match(learningSkill, /~\/StudyMate/);
-    assert.match(learningSkill, /若为空白库.*跳过网页导出/);
+    assert.match(dispatchRef, /空白库守卫[\s\S]*跳过导出/);
   });
 
   runCheck(FINAL_SCORE_CARD.dim5, 'Windows 与 local-env 隔离', 5, () => {
     assert.match(learningSkill, /\.learning\/local-env\.yaml/);
-    assert.match(learningSkill, /check-ignore -q \.learning\/local-env\.yaml/);
+    assert.match(dispatchRef, /check-ignore -q \.learning\/local-env\.yaml/);
     assert.ok(fs.existsSync(path.join(root, 'templates/records/local-env.yaml')), '必须提供 local-env.yaml 模板');
   });
 
   runCheck(FINAL_SCORE_CARD.dim5, 'Git 口令安全与只读检测', 5, () => {
-    assert.match(learningSkill, /未经用户明确发出推送口令/);
-    assert.match(learningSkill, /严禁执行 `git push`/);
-    assert.match(learningSkill, /push -u origin HEAD:main/);
-    assert.match(learningSkill, /全程.*严禁使用 `git push --force`、`git reset --hard`/);
+    assert.match(learningSkill, /未经用户明确发出推送口令严禁 `git push`/);
+    assert.match(learningSkill, /全程严禁 `--force`、`reset --hard`/);
+    assert.match(dispatchRef, /push -u origin HEAD:main/);
+    assert.match(dispatchRef, /只读检测引擎仓库更新/);
   });
 });
 

@@ -8,8 +8,8 @@
 
    **取消说清保留了什么**（目标态规格 §3.2）：每个产物落盘之前先登记成「进行中」、落成之后
    立刻改成「已完成」。取消时抛 `ExportCancelledError`，消息里报「已完成 N 个、保留在 <out>」，
-   任务服务的取消回执据此把「已完成的产物一律保留」讲清楚。半成品不删——**导出从不删文件**：
-   删错东西的代价比留下一个能看懂的半成品大得多，而入口 `index.html` 排在最后写，
+   任务服务的取消回执据此把「已完成的产物一律保留」讲清楚。半成品不删。
+   单科导出在写入清单前清理旧清单中不再使用、未经改动的科目素材。入口 `index.html` 排在最后写，
    所以半成品目录一眼就能认出来（没有入口）。
 
    `out` 的判据：不许落在 `.learning/` 里（那是学习数据），也不许就是工作区根
@@ -18,10 +18,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 
 import { isWithin } from '../util/paths.ts';
-import { OUT_DIR_NAME } from './page.ts';
-import { planExport } from './plan.ts';
+import { MANIFEST_FILE, OUT_DIR_NAME } from './page.ts';
+import { MANIFEST_FORMAT, planExport } from './plan.ts';
 import type { ExportManifest, ExportPlan, ManifestSubject } from './plan.ts';
 import { resolveReact } from './react.ts';
 import type { ReactSources } from './react.ts';
@@ -67,7 +68,7 @@ export class ExportCancelledError extends Error {
   readonly kept: readonly string[];
   constructor(kept: readonly string[], out: string, reason: unknown) {
     super(`[EXPORT_CANCELLED] 导出被取消（${String(reason || '调用方要求取消')}）：`
-      + `已落成的 ${kept.length} 个产物保留在 ${out}（导出从不回滚也不删文件）；`
+      + `已落成的 ${kept.length} 个产物保留在 ${out}（取消中的导出从不回滚也不删文件）；`
       + '入口 index.html 排在最后写，所以这个目录现在多半还没有入口——看到没有 index.html 就是半成品。'
       + '重跑一次会覆盖同名文件，得到一份完整导出。');
     this.name = 'ExportCancelledError';
@@ -99,6 +100,36 @@ export function writeUnder(out: string, relPath: string, data: string | Buffer):
   fs.mkdirSync(path.dirname(full), { recursive: true });
   fs.writeFileSync(full, data);
   return full;
+}
+
+/** 旧清单是外部输入。只处理直接落在产物树里的普通文件，不跟随链接或清空目录。 */
+function pruneStaleAssets(out: string, workspace: string, plan: ExportPlan): void {
+  const manifest = path.join(out, MANIFEST_FILE);
+  if (!fs.lstatSync(manifest, { throwIfNoEntry: false })?.isFile()) return;
+  const previous = JSON.parse(fs.readFileSync(manifest, 'utf8')) as ExportManifest;
+  if (previous?.format !== MANIFEST_FORMAT || !Array.isArray(previous.files) || !Array.isArray(previous.subjects)) return;
+  const keep = new Set(plan.products.map(product => product.path.toLowerCase()));
+  const slugs = new Set(previous.subjects.map(subject => subject?.slug));
+  const realOut = fs.realpathSync(out);
+  for (const entry of previous.files) {
+    if (entry?.role !== 'asset' || typeof entry.path !== 'string' || keep.has(entry.path.toLowerCase())) continue;
+    const parts = entry.path.split('/');
+    const [base, slug, assets, ...relative] = parts;
+    if (base !== 'assets' || !slugs.has(slug) || assets !== 'assets' || !relative.length
+      || parts.some(part => !part || part.startsWith('.') || /[\\:]|[. ]$/.test(part))) continue;
+    const file = path.join(realOut, ...parts);
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.size !== entry.bytes || fs.realpathSync(file) !== file) continue;
+    const bytes = fs.readFileSync(file);
+    if (entry.sha256 !== undefined) {
+      if (createHash('sha256').update(bytes).digest('hex') !== entry.sha256) continue;
+    } else {
+      // 老版本没有哈希，只有原素材仍在且逐字节相同时才认领。
+      const source = path.join(workspace, '.learning', 'subjects', slug, assets, ...relative);
+      if (!fs.lstatSync(source, { throwIfNoEntry: false })?.isFile() || !fs.readFileSync(source).equals(bytes)) continue;
+    }
+    fs.unlinkSync(file);
+  }
 }
 
 function progressLine(product: { path: string; role: string }, index: number, total: number): string {
@@ -145,6 +176,9 @@ export async function runExport(options: RunExportOptions): Promise<ExportOutcom
     const data = product.text === undefined
       ? fs.readFileSync(product.from as string)
       : product.text;
+    if (product.role === 'manifest' && options.subjects?.length && !options.writeFile) {
+      pruneStaleAssets(out, workspace, plan);
+    }
     write(product.path, data);
     files.push(product.path);
     options.onArtifact?.(absolute(product.path), '已完成');

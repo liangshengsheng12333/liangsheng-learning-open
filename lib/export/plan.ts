@@ -73,7 +73,7 @@ export interface ExportManifest {
   client: { file: string; sha256: string; bytes: number };
   /** 第三方构建：包装壳里的内容哈希（守卫按它核对，篡改就红）。 */
   third_party: { path: string; module: string; upstream: string; version: string; sha256: string }[];
-  files: { path: string; role: ProductRole; bytes: number }[];
+  files: { path: string; role: ProductRole; bytes: number; sha256?: string }[];
 }
 
 export interface ExportPlan {
@@ -338,7 +338,11 @@ export function planExport(options: PlanExportOptions): ExportPlan {
     react: { version: options.react.version, source: options.react.source, files: reactFiles },
     client: { file: 'lib/client.js', sha256: sha256(clientText), bytes: Buffer.byteLength(clientText) },
     third_party: thirdParty,
-    files: products.map((product) => ({ path: product.path, role: product.role, bytes: product.bytes })),
+    files: products.map(({ path: file, role, bytes, from }) => ({
+      path: file, role, bytes,
+      // 单科覆盖导出仅清理能确认未被用户修改过的科目素材。
+      ...(from && /^assets\/[^/]+\/assets\//.test(file) ? { sha256: sha256(fs.readFileSync(from)) } : {}),
+    })),
   };
   const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
   products.push({ path: MANIFEST_FILE, role: 'manifest', text: manifestText, bytes: Buffer.byteLength(manifestText) });

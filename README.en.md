@@ -6,7 +6,7 @@
 
 <p align="center">
 <img src="https://img.shields.io/badge/Agent%20Skill-Antigravity%202.0-blue.svg" alt="Antigravity 2.0">
-<img src="https://img.shields.io/badge/Version-v2.0.4-green.svg" alt="Version 2.0.4">
+<img src="https://img.shields.io/badge/Version-v2.0.4%20%7C%20v3.1%20Engine-green.svg" alt="Version 2.0.4 | v3.1 Engine">
 <img src="https://img.shields.io/badge/Architecture-Multi--Agent%20DAG-orange.svg" alt="Multi-Agent DAG">
 <img src="https://img.shields.io/badge/Workspace-~%2FStudyMate-1c5a40" alt="Default Workspace">
 <img src="https://img.shields.io/badge/Persona-Neutral%20LearnLM%20Template-6f42c1" alt="Neutral LearnLM Template">
@@ -17,7 +17,7 @@
 
 <p align="center"><a href="README.md">简体中文</a> · English</p>
 
-<p align="center"><a href="#-overview--design-philosophy">Overview</a> · <a href="#-six-core-innovations">Core Features</a> · <a href="#-system-architecture">Architecture</a> · <a href="#-optional-persona-slots--learnlm-starter-template">Tutor Template</a> · <a href="#-workspace-structure">Workspace</a> · <a href="#-quick-start--deployment">Quick Start</a> · <a href="#-faq">FAQ</a></p>
+<p align="center"><a href="#-overview--design-philosophy">Overview</a> · <a href="#-core-innovations">Core Features</a> · <a href="#-system-architecture">Architecture</a> · <a href="#-optional-persona-slots--learnlm-starter-template">Tutor Template</a> · <a href="#-workspace-structure">Workspace</a> · <a href="#-quick-start--deployment">Quick Start</a> · <a href="#-scope-compatibility--data-permissions">Scope & Privacy</a> · <a href="#-faq">FAQ</a></p>
 
 <p align="center"><img src="docs/images/taitou.png" width="860" alt="Liangsheng Learning Banner"></p>
 
@@ -31,55 +31,52 @@ Traditional conversational LLM tutoring often suffers from four fundamental flaw
 3. **Aimless chapter-grinding & exam disorientation**: Without countdown timelines, spaced repetition, and structured error tracking, users struggle when preparing for real exams or interviews.
 4. **Code-only bias**: Many study tools assume all tasks are coding in Python or JavaScript, leaving calculus proofs, linear algebra deductions, and humanities case analyses completely unserved.
 
-**`liangsheng-learning` (凉笙学习)** dissolves these barriers. It systematically unites **StudyMate** (an industrial DAG prerequisite course engine powered by 5 concurrent backend subagents) with **Good-Learning** (a battle-tested methodology featuring exam countdown schedules, 4-step graduated examples, dual-track error logs, and printable blank worksheet modes) to deliver a high-fidelity, evidence-grounded autonomous learning operating system across all disciplines.
+**`liangsheng-learning` (凉笙学习)** dissolves these barriers. It systematically unites **StudyMate** (an industrial DAG prerequisite course engine powered by 5 concurrent backend subagents) with **Good-Learning** (a battle-tested methodology featuring exam countdown schedules, 4-step graduated examples, dual-track error logs, and printable blank worksheet modes), upgraded with the **v3.1 Master Teaching Engine & Deterministic Handoff CLI**, to deliver a high-fidelity, evidence-grounded autonomous learning operating system across all disciplines.
 
-> **✨ Open-Source Privacy & Cleanliness Guarantee**: This open-source release is strictly sanitized and **contains zero private character cards or personal learner data**. The default study workspace points to `~/StudyMate`, and it ships with a clean, neutral starter mentor template built on **Google LearnLM pedagogical principles × Socratic questioning** so anyone can clone and use it out of the box.
+> **✨ Open-Source Privacy & Cleanliness Guarantee**: This open-source release is strictly sanitized and **contains zero private character cards or personal learner data**. The default study workspace points to `~/StudyMate`, and it ships with a clean, neutral starter mentor template aligned with the **v3.1 Master Teaching Playbook (`teaching-playbook.md`) × Google LearnLM pedagogical principles** so anyone can clone and use it out of the box.
 
 ---
 
-## ✨ Six Core Innovations
+## ✨ Core Innovations
 
 ### 1. 🎯 Dual-Mode Learning Engine (Deep Mastery vs. Exam Sprint)
 - **Long-term Deep Study Mode**: Driven by a topological dependency graph (`curriculum.yaml`) and a knowledge checklist (`reference/KNOWLEDGE_LIST.md`), unlocking subsequent nodes through a rigorous "Understand → Correct → Diagnose → Construct" mastery progression.
 - **Exam Countdown Sprint Mode**: Designed for hard deadlines (exams, certifications, technical interviews), superimposing `reference/PLAN.md` over shared curriculum nodes to balance daily knowledge loads, schedule spaced repetitions, and reserve buffer days.
 
-### 2. 🪜 4-Step Scaffolding × 4-Tier Practice Depth
-Replaces steep difficulty cliffs with a continuous cognitive gradient:
-- **Step 1: Fully-Worked Example** — Reveals complete chains of thought, problem dissection, and standard templates;
-- **Step 2: Isomorphic Fill-in-the-Blank** — Retains the overall backbone while challenging students on critical steps or key lines;
-- **Step 3: Parametric Variations** — Modifies boundary conditions and constraints to test conceptual transfer;
-- **Step 4: Cross-Unit Synthesis** — Synthesizes prior modules to tackle real-world, multi-domain problems.
+### 2. 🧠 v3.1 Master Teaching Engine (`teaching-playbook.md`)
+- **Explain-Before-Probing (No Cold Guessing)**: Establishes problem necessity first ("Pain Point Before Definition"), immediately honors direct-help requests without Socratic traps, and probes only when prerequisites exist;
+- **3-Stage Faded Worked Examples + 4-Step Misconception Surgery + 4-Tier Help Escalation**: Eliminates the cliff between reading and solving, falsifies faulty intuitions at extreme boundaries, and gracefully closes a stuck point after at most 2 formal remediation turns;
+- **Feynman No-Jargon Teach-Back & Humanities Critical Inquiry**: Built-in jargon-free teach-back, Sandel-style ethical dilemmas, Steelman defense, primary vs. secondary source auditing, and step-by-step interactive SVG / dual-model comparison widgets.
 
-### 3. 🔬 3 Full-Discipline Lab Archetypes
-Expands hands-on practice beyond code snippets with standardized evidence-based testing:
-- **`0000-Code Engineering Lab`**: Automated unit testing, test-driven completions, and debugging tasks;
-- **`0001-Mathematical Derivation Lab`**: Multi-step formula proofs, calculus deductions, and verifiable subjective problem checking;
-- **`0002-Humanities Case Lab`**: Argument deconstruction, counter-argument verification, and factual evidence audits.
-- All archetypes adhere to a unified `check.sh` contract: report concrete evidence only, never fabricate success.
+### 3. 🪜 4-Step Scaffolding × 3 Full-Discipline Lab Archetypes
+- Graduated 4-step examples (**Fully-Worked → Isomorphic Fill-in → Parametric Variation → Cross-Unit Synthesis**) paired with 4-tier practice depth;
+- Three standardized evidence-based lab archetypes sharing the unified `check.sh` contract (report real evidence only, never fabricate success):
+  - **`0000-Code Engineering Lab`**: Automated unit testing, test-driven completions, and debugging tasks;
+  - **`0001-Mathematical Derivation Lab`**: Multi-step formula proofs, calculus deductions, and verifiable subjective problem checking;
+  - **`0002-Humanities Case Lab`**: Argument deconstruction, counter-argument verification, and factual evidence audits.
 
-### 4. 📓 Dual-Track Error Logging & Sandbox Isolation
-- **Machine Track (`misconceptions.yaml`)**: Structured tracking of root causes, trigger contexts, observable evidence, and status (`re-practiced` / `resolved`) to adapt future lessons.
-- **Human Track (`reference/错题本.md`)**: Human-friendly notes featuring core takeaways, modified practice problems, and **5 Ebbinghaus spaced-repetition checkboxes ($\square$)**.
-- **Anti-Pollution Sandbox**: Diagnostic or dummy data is strictly labeled `[模拟]` and prohibited from contaminating real learner progress files.
+### 4. 📓 Dual-Track Error Logging & Deterministic Handoff CLI
+- **Machine Track (`misconceptions.yaml`) + Human Track (`reference/错题本.md`)**: Tracks structured root causes alongside human-friendly notes with 5 spaced-repetition checkboxes (`☐`), keeping `[模拟]` diagnostic data strictly isolated;
+- **Deterministic CLI Gates**: Ships `studymate handoff-check` / `handoff-apply` (verifying slice batches, cross-day delayed prerequisite rechecks, checkpoint carryover, and atomic archival) and `studymate sanitize-svg` (sanitizing classroom mental-model SVGs into portable static assets under `reference/思维模型/`).
 
 ### 5. 📄 Offline Interactive Reader + "📄 Blank Worksheet Print Mode"
-- Generates fully self-contained offline HTML courseware (`<workspace>/export/index.html`) equipped with local KaTeX rendering and syntax highlighting — **no internet connection required**;
-- Features a top-bar **"📄 Blank Worksheet Mode"**: with one click, hide solutions and colored hints, expand blank ruled answer areas, and fold answer keys to the end. Press `Ctrl+P` to print or export standard A4 mock exam sheets.
+- Generates fully self-contained offline HTML courseware (`<workspace>/export/index.html`) equipped with local KaTeX rendering, grouped reference directory folding, and syntax highlighting — **no internet connection required**;
+- Features a top-bar **"📄 Blank Worksheet Mode"**: hide solutions and colored hints with one click, expand blank ruled answer areas, fold answer keys to the end, and press `Ctrl+P` to print standard A4 mock exam sheets.
 
-### 6. 🗺️ 2048×1180 High-Definition Review Mindmaps (SVG)
-- Automatically compiles node milestones and misconception boundaries into a crisp 2048×1180 vector SVG mindmap (`reference/复盘导图/每日复盘导图-<date>.svg`);
-- Embeds directly into the offline reader's reference panel for smooth zooming and visual review.
+### 6. 🗺️ 2048×1180 Review Mindmaps & Mental Model SVGs
+- Compiles node milestones and misconception boundaries into a crisp `2048×1180` vector SVG mindmap (`reference/复盘导图/每日复盘导图-<YYYY-MM-DD>.svg`, backward-compatible with legacy root mindmaps);
+- Preserves sanitized classroom mental-model diagrams in `reference/思维模型/<node_id>-<model>.svg`, rendered inline in the offline reader's Reference panel.
 
 ---
 
 ## 🏛️ System Architecture
 
-Inside Google Antigravity, Liangsheng Learning v2.0 separates academic orchestration from single-lesson tutoring across **two top-level entry skills + 5 backend committee subagents + a `handoffs/` sandbox**:
+Inside Google Antigravity, Liangsheng Learning separates academic orchestration from single-lesson tutoring across **two top-level entry skills + 5 backend committee subagents + a `handoffs/` sandbox**:
 
 ```mermaid
 flowchart TD
-    User["Student (User)"] <-->|"Curriculum intake / archive / maps / sync"| LL["Academic Coordinator (liangsheng-learning)"]
-    User <-->|"1 Window = 1 Lesson: 6-Step Tutoring + generative_ui"| LT["Dedicated Tutor (liangsheng-tutor)"]
+    User["Student (User)"] <-->|"Intake / Flash Diagram / Archive / Maps / Sync"| LL["Academic Coordinator (liangsheng-learning)"]
+    User <-->|"1 Window = 1 Lesson: v3.1 Teaching Engine + generative_ui"| LT["Dedicated Tutor (liangsheng-tutor)"]
 
     subgraph Subagents ["Antigravity Backend Subagents (agents/*.md)"]
         RS["Resource Scout (resource-scout)"]
@@ -102,11 +99,11 @@ flowchart TD
     LL -->|"5. .stage/ quality gate + export"| Dispatch["Issue handoffs/dispatch-*.md"]
     Dispatch -.->|"Open new window /liangsheng-tutor"| LT
     LT -->|"Write handoffs/*-handoff.md or checkpoint.md"| LL
-    LL -->|"6. Archive + dual-track error logs + unlock"| Export["<workspace>/export/index.html\n(with Blank Print Mode & 2048x1180 SVG)"]
+    LL -->|"6. handoff-check/apply + error logs + sanitize-svg"| Export["<workspace>/export/index.html\n(Blank Print Mode, Mental Models & 2048x1180 SVG)"]
 ```
 
-- **Physical Dual-Window Isolation**: `liangsheng-learning` owns intake interviews, scheduling the 5 subagents, written-tone polishing (`written_tone_hint`), official progress updates, mindmap rendering, and Git sync; `liangsheng-tutor` runs 1 lesson or slice per window and writes only to `<subject_path>/handoffs/` without touching official progress files or Git.
-- **Persona & Machine Isolation**: `.learning/personas/` decouples optional discipline-specific teaching styles from engine logic, while `.learning/local-env.yaml` (gitignored) keeps machine-specific CLI, compiler, and React paths isolated across devices.
+- **Physical Dual-Window Isolation**: `liangsheng-learning` owns intent routing, flash diagramming, intake interviews, scheduling the 5 subagents, written-tone polishing (`written_tone_hint`), deterministic `handoff-check`/`handoff-apply` archival, mindmap rendering, and passphrase-gated Git sync; `liangsheng-tutor` runs 1 lesson or slice per window and writes only to `<subject_path>/handoffs/` without touching official progress files or Git.
+- **3-Layer Voice & Machine Isolation**: Coordinator reads only `controller_voice_hint`, courseware receives only `written_tone_hint`, and dedicated tutoring loads the optional Tier 1 runtime persona card (never loading `lore/`). `.learning/local-env.yaml` (gitignored) keeps machine-specific CLI, compiler, and React paths isolated across devices.
 
 ---
 
@@ -115,10 +112,10 @@ flowchart TD
 This open-source edition **ships with zero private character cards**, while preserving the extensible persona slot architecture:
 
 - **Zero-Config Neutral Fallback**: When `.learning/personas/` is not yet present in your workspace, the tutor automatically runs in a calm, rigorous, patient private-tutor voice with zero setup friction.
-- **Built-in LearnLM × Socratic Starter Template**: Includes a clean, neutral starter card at [templates/personas/mentor.md](templates/personas/mentor.md) and registry [templates/personas/registry.yaml](templates/personas/registry.yaml), engineered around:
-  - **Google LearnLM 5 Pedagogical Principles** (Inspire Active Learning, Manage Cognitive Load, Adapt to the Learner, Stimulate Curiosity, Deepen Metacognition);
-  - **Socratic Anti-Shortcut Discipline** (gently declines direct-answer requests, probes lucky guesses, prohibits writing full homework/proofs);
-  - **Dual-Track Analogies + 3-Part Diagnostic Feedback** (formal definitions paired with real-world intuition and explicit analogy boundaries).
+- **Built-in v3.1 LearnLM Starter Template**: Includes a clean, neutral Tier 1 runtime starter card at [templates/personas/mentor.md](templates/personas/mentor.md) and registry [templates/personas/registry.yaml](templates/personas/registry.yaml), engineered around:
+  - **6-Section Drift-Resistant Runtime Card** (`核心声纹锚`, `出身与治学本能`, `情境触发表`, `正向语言边界`, `对话短交换样例`, `回位短锚`) with periodic/event-driven anchor refreshes;
+  - **v3.1 Pedagogical Alignment** (pain point before definition, explain-before-probing, instant direct-help override, extreme-boundary falsification, and strict no-ghostwriting discipline for labs/proofs);
+  - **3-Layer Voice Separation** (`written_tone_hint`, `controller_voice_hint`, and runtime card).
 - **Optional Customization**: Copy the starter template into `<workspace>/.learning/personas/<name>.md` and bind subjects in `<workspace>/.learning/personas/registry.yaml` whenever you want specialized coaching styles per discipline.
 
 ---
@@ -148,7 +145,7 @@ Course materials, shared memory, optional persona cards, and sandbox handoffs li
 │       ├── attempts/                # Learner submissions & verification artifacts
 │       ├── handoffs/                # dispatch-*.md, *-checkpoint.md, *-handoff.md, archive/
 │       ├── learning-records/        # Evidence-backed completion logs
-│       └── reference/               # KNOWLEDGE_LIST.md, PLAN.md, 错题本.md, 复盘导图/*.svg
+│       └── reference/               # KNOWLEDGE_LIST.md, PLAN.md, 错题本.md, 复盘导图/*.svg, 思维模型/*.svg
 └── export/                          # Self-contained offline reader (index.html)
 ```
 
@@ -158,10 +155,10 @@ Following [ADR-0018](docs/adr/0018-脱离上游独立维护.md), the repository 
 
 | Directory | Purpose |
 | --- | --- |
-| `skills/` | Unified root for all skill sources: `liangsheng/` (dual top-level entries), `roles/` (12 standardized role & protocol skills), `dsh/` (DSH presets), and `platforms/` (`antigravity/`, `openai/`) |
+| `skills/` | Unified root for all skill sources: `liangsheng/` (dual top-level entries & `references/`), `roles/` (12 standardized role & protocol skills), `dsh/` (DSH presets), and `platforms/` (`antigravity/`, `openai/`) |
 | `bin/` | CLI & host entrypoints (`studymate.mjs`, `dsh-plugin.ts`) with platform builders in `antigravity/`, `openai/`, and `shared/` |
 | `lib/` | Native TypeScript engine organized as acyclic architectural domains (`core/`, `util/`, `data/`, `routes/`, `host/`, `tools/`, `tasks/`, `watch/`, `ask/`, `lab/`, `export/`, `reach/`, `katex/`) plus browser reader `client.js` |
-| `templates/` | Workspace scaffolds grouped into `records/` (YAML configs/records), `reference/` (Markdown study templates), `personas/` (neutral LearnLM starter mentor template), `lab/`, and `lab-archetypes/` |
+| `templates/` | Workspace scaffolds grouped into `records/` (YAML configs/records & `workspace.gitignore`), `reference/` (Markdown study templates), `personas/` (neutral v3.1 LearnLM starter mentor template), `lab/`, and `lab-archetypes/` |
 | `schemas/` · `scripts/` · `docs/` | JSON Schema contracts, automated test/release gates, and usage/spec/ADR documentation |
 
 ---
@@ -181,9 +178,9 @@ cd liangsheng-learning-open
 npm install
 ```
 
-### 2. Google Antigravity Setup
+### 2. Google Antigravity Setup (Full Dual-Window Edition · Recommended)
 
-Build and install the plugin directly into Antigravity with the native CLI:
+Build and install the plugin and dual top-level skills directly into Antigravity with the native CLI:
 
 ```bash
 node bin/studymate.mjs build-antigravity --install
@@ -192,39 +189,51 @@ node bin/studymate.mjs build-antigravity --install
 This command automatically:
 1. Compiles all 5 subagents, 12 skill specifications, schemas, and templates;
 2. Deploys the multi-agent bundle into `~/.gemini/config/plugins/studymate`;
-3. Registers the dual top-level entry skills linked to your local source: `~/.gemini/config/skills/liangsheng-learning/SKILL.md` (academic coordinator, dispatch, archival, and passphrase sync) and `~/.gemini/config/skills/liangsheng-tutor/SKILL.md` (dedicated single-module interactive tutor with optional persona mounting and multimodal visualization).
+3. Renders and registers both top-level entry skills and their companion reference manuals (`~/.gemini/config/skills/liangsheng-learning/` and `~/.gemini/config/skills/liangsheng-tutor/`, including `teaching-playbook.md`, `visualization.md`, `handoff-template.md`, and `dispatch-and-sync.md`) bound to your local plugin and engine roots.
+
+> **ZIP Distribution Note**: Running `npm run build:antigravity` and importing `dist/antigravity/studymate-antigravity.zip` installs only the plugin bundle (without the global dual top-level skills), automatically falling back to the built-in `learning-system` single-entry mode. Use `--install` above for the full dual-window tutoring workflow.
 
 #### Activation
-- **Coordinator window (`liangsheng-learning`)**: *"开启凉笙学习"* / *"我想学 C++"* / *"帮我备考计算机网络"* / *"同步进度"* / *"上传进度"*
+- **Coordinator window (`liangsheng-learning`)**: *"开启凉笙学习"* / *"图解快闪：讲解 TCP 拥塞控制"* / *"我想学 C++"* / *"帮我备考计算机网络"* / *"同步进度"* / *"上传进度"*
 - **Dedicated tutor window (`liangsheng-tutor`)**: *`/liangsheng-tutor 请按派单卡开课：<subject_path>/handoffs/dispatch-*.md`*
 
-### 3. Exporting Offline Courseware & Blank Worksheets
+### 3. Essential CLI Commands (Export, Mindmaps, Handoff Gates & SVG Sanitizer)
 
 ```powershell
-# Export default workspace (~/StudyMate) or pass your custom workspace path
+# Export workspace (always pass --workspace explicitly to avoid multi-host config drift)
 node "bin/studymate.mjs" export --workspace "~/StudyMate"
 
 # Export a single subject
-node "bin/studymate.mjs" export --subject "cpp-primer"
+node "bin/studymate.mjs" export --workspace "~/StudyMate" --subject "cpp-primer"
+
+# Generate 2048x1180 SVG review mindmap
+node "bin/studymate.mjs" summary-map "<input.json>" "<subject_path>/reference/复盘导图/每日复盘导图-<YYYY-MM-DD>.svg"
+
+# Deterministically sanitize a mental-model SVG into a portable static SVG
+node "bin/studymate.mjs" sanitize-svg "<input.svg>" "<subject_path>/reference/思维模型/<node_id>-<model>.svg" --json
+
+# Read-only handoff verification & atomic archival
+node "bin/studymate.mjs" handoff-check --workspace "~/StudyMate" --file "<handoff.md>" --json
+node "bin/studymate.mjs" handoff-apply --workspace "~/StudyMate" --file "<handoff.md>" --json
 ```
 
 Open `<workspace>/export/index.html` in any browser, click **"📄 试卷留白模式"**, and press `Ctrl+P` to generate your paper test sheet.
 
-### 4. Generating Review Mindmaps (SVG)
-
-```powershell
-node "bin/studymate.mjs" summary-map "<input.json>" "<output.svg>"
-```
-
-Generates a self-contained `2048×1180` SVG review mindmap (for example `<subject_path>/reference/复盘导图/每日复盘导图-<YYYY-MM-DD>.svg`) with zero Python dependency, ready for inline preview in the offline reader's Reference panel.
-
-### 5. Running Tests
+### 4. Running Tests
 
 ```bash
 npm test
-node --test scripts/tests/test_liangsheng_fusion.mjs
+node --test scripts/tests/test_liangsheng_fusion.mjs scripts/tests/test_cli_mvp.mjs
 npm run test:benchmark
 ```
+
+---
+
+## 🛡️ Scope, Compatibility & Data Permissions
+
+- **Intended Scope**: Structured self-study, deadline-driven exam preparation, evidence-backed misconception review, offline static courseware export (with printable blank worksheets), and vector mindmap/mental-model generation. Routine software development, debugging, and repo maintenance requests do not auto-trigger learning workflows.
+- **Host & Platform Support**: The dual top-level skills (`liangsheng-learning` / `liangsheng-tutor`) are designed for **Google Antigravity**; the underlying `skills/roles/`, schemas, and CLI also support DSH and OpenAI/Codex. Runs on Node.js (zero Python dependency) across Windows, macOS, and Linux, defaulting to `~/StudyMate`.
+- **Local-First Privacy & Sandbox Boundaries**: All learning records stay locally in `<LEARN_WORKSPACE>` with zero telemetry or credential harvesting. The plugin directory is read-only; `liangsheng-tutor` writes exclusively inside `<subject_path>/handoffs/` and never mutates official records or runs Git commands. Git sync executes only on explicit user passphrase commands and enforces `.gitignore` protection for `.learning/local-env.yaml`, `export/`, and `.stage/`.
 
 ---
 
@@ -233,13 +242,13 @@ npm run test:benchmark
 <details>
 <summary><b>Q1: Does this open-source version include any private persona cards or personal history?</b></summary>
 
-No. All personal disk paths, private persona cards, and private git history have been removed. The default workspace defaults to `~/StudyMate`, and `templates/personas/mentor.md` provides a strictly neutral starter template grounded in Google LearnLM pedagogical principles and Socratic tutoring.
+No. All personal disk paths, private persona cards, and private git history have been removed. The default workspace defaults to `~/StudyMate`, and `templates/personas/mentor.md` provides a strictly neutral starter template grounded in the v3.1 Master Teaching Playbook and Google LearnLM pedagogical principles.
 </details>
 
 <details>
 <summary><b>Q2: Does it support non-coding subjects like Calculus, Linear Algebra, or Law?</b></summary>
 
-Yes. Beyond `0000-示例` for software engineering, `templates/lab-archetypes/` includes `0001-数理备考示例` (step-by-step mathematical proof checking) and `0002-人文案例示例` (argument & factual evidence auditing).
+Yes. Beyond `0000-示例` for software engineering, `templates/lab-archetypes/` includes `0001-数理备考示例` (step-by-step mathematical proof checking) and `0002-人文案例示例` (argument & factual evidence auditing), complemented by v3.1's humanities critical inquiry toolkit (Sandel dilemmas, Steelman defense, primary/secondary source boundaries).
 </details>
 
 ---

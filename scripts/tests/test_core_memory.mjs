@@ -284,12 +284,15 @@ test('#191 科目骨架：只有「积累」一节、带注释、一条内容都
 
 test('#191 科目骨架：填上一条「键 + 一句话」就按科目记忆读出来（from 是 subject），仍不进注入', () => {
   const template = fs.readFileSync(path.join(ROOT, 'templates', 'records', SUBJECT_TEMPLATE), 'utf8');
-  // 骨架里 `积累: {}` 是「这一节还没有条目」；角色就是这么往里加一条的
-  const filled = template.replace(/^积累: \{\}$/m, [
-    '积累:',
-    '  探针结论: 这门课的 lab 要在 /tmp 下跑。',
-  ].join('\n'));
-  assert.notEqual(filled, template, '骨架里该有一个空的 `积累: {}` 供替换');
+  // 骨架用空块映射头 `积累:`（不写 `{}`），避免角色直接在末尾缩进追加首条时触发 YamlParseError
+  assert.doesNotMatch(template, /^积累:\s*\{\}\s*$/m, '科目骨架不应写 `积累: {}`，以免首次缩进追加触发解析错误');
+  assert.match(template, /^积累:\s*$/m, '骨架里该有一个空的块映射头 `积累:` 供直接缩进追加');
+  const parsedEmpty = parseYaml(template, { file: SUBJECT_TEMPLATE });
+  assert.equal(Object.hasOwn(parsedEmpty, '积累'), true, '空块映射模板本身应能被 parseYaml() 干净解析');
+
+  const filled = `${template.replace(/\s*$/, '')}\n  探针结论: 这门课的 lab 要在 /tmp 下跑。\n`;
+  const parsedFilled = parseYaml(filled, { file: SUBJECT_TEMPLATE });
+  assert.equal(parsedFilled['积累']?.['探针结论'], '这门课的 lab 要在 /tmp 下跑。', '直接在 `积累:` 下追加缩进键后应能被 parseYaml() 干净解析');
 
   const report = readMemory({ subject: filled });
   assert.deepEqual(report.subject.missing, []);

@@ -31,7 +31,7 @@ export const AGY_HOST_GUIDE = `## Antigravity 宿主约定（导出时生成）
 
 - **引擎定位与只读资产**：本文件位于 \`<root>/skills/<技能名>/SKILL.md\`；从实际文件路径定位包含 \`skills/\`、\`agents/\`、\`templates/\`、\`schemas/\`、\`rules/\`、\`docs/\` 的插件根目录，记为 \`<root>\`，本地源码/CLI 根目录记为 \`<ENGINE_ROOT>\`（如全局已链接 \`studymate\` 可直接调用）。插件安装目录属于只读静态资产，严禁在 \`<root>\` 下写入临时脚本、数据、测试文件或编译缓存。所有相对的模板、schema、文档路径均相对 \`<root>\` 解析。
 - **没有引擎脚本**：这个插件只有技能、角色、schema、工作区数据骨架与文档，**不含任何校验器或生成器**（DSH 侧的 \`studymate_\` 系列工具在这里一个都调不到，Python 引擎也已退役）。正文里点名原生工具的地方，导出时已经换成**本宿主的做法**：按 \`<root>/schemas/*.schema.json\` 与技能里的格式要求逐项自查，并把自查结论如实报出。缺的能力如实说明，**不要假装调用过工具**，也不要凭空说“已通过校验”。
-- **导出与复盘导图**：学生的阅读体验全靠导出。课完（或学生要一份能离线看的）在 \`run_command\` 里跑本地 CLI \`studymate export\`（若未全局链接可回退 \`node "<ENGINE_ROOT>/bin/studymate.mjs" export\`；禁止使用 \`npx -y @yunmiao/studymate@latest\` 拉取旧版）——没有参数也能跑，产物落在 \`<LEARN_WORKSPACE>/export/\`，入口是 \`index.html\`；随后把它的绝对路径给成可点链接。它要一份 React（\`npm i -g react react-dom\`，或设 \`STUDYMATE_REACT_DIR\` 指过去）。复盘导图用 \`studymate summary-map "<输入.json>" "<输出.svg>"\`（结构见 \`<root>/schemas/summary-map.schema.json\`）生成 2048×1180 \`.svg\` 落盘到 \`<subject_path>/reference/\`。跑不了就如实说明缺什么，不要用别的写法假装导过。
+- **导出与复盘导图**：学生的阅读体验全靠导出。课完（或学生要一份能离线看的）在 \`run_command\` 里跑本地 CLI \`studymate export --workspace "<LEARN_WORKSPACE>"\`（若未全局链接可回退 \`node "<ENGINE_ROOT>/bin/studymate.mjs" export --workspace "<LEARN_WORKSPACE>"\`；始终显式传 \`--workspace\` 避免双装环境误读其他宿主配置；禁止使用 \`npx -y @yunmiao/studymate@latest\` 拉取旧版），产物落在 \`<LEARN_WORKSPACE>/export/\`，入口是 \`index.html\`；随后把它的绝对路径给成可点链接。它要一份 React（\`npm i -g react react-dom\`，或设 \`STUDYMATE_REACT_DIR\` 指过去）。复盘导图用 \`studymate summary-map "<输入.json>" "<subject_path>/reference/复盘导图/每日复盘导图-<YYYY-MM-DD>.svg"\`（结构见 \`<root>/schemas/summary-map.schema.json\`，向下兼容根目录历史旧导图）生成 2048×1180 \`.svg\`。跑不了就如实说明缺什么，不要用别的写法假装导过。
 - **原生多智能体协同（invoke_subagent）**：总控调度专业角色时，必须使用宿主原生 \`invoke_subagent\` 工具委派对应角色（TypeName 为 \`resource-scout\`、\`image-scout\`、\`curriculum-designer\`、\`learning-coach\`、\`practice-evaluator\`，角色规格在 \`<root>/agents/<角色名>.md\` 中声明）。角色在独立的后台子会话中执行，完成后宿主通过事件驱动通知自动唤醒总控，**严禁使用 sleep 循环或 manage_task 频繁轮询状态**。
   - **调度协同节奏**：资源收集（\`resource-scout\`）先行；资源就绪后，建图片池（\`image-scout\`）与拟大纲（\`curriculum-designer\`）通过 \`invoke_subagent\` 单次数组**并发派发**；课件阶段保持**严格串行**（讲解角色 \`learning-coach\` 交付正文与锚点后，再派 \`practice-evaluator\` 配套出题与设计 Lab）。
   - **边界与通道隔离**：子代理无面向用户的会话通道，不向用户提问，不调用 \`ask_question\`。若缺少上下文或遇到异常，在完成报告中说明并交回总控。
@@ -43,7 +43,7 @@ export const AGY_HOST_GUIDE = `## Antigravity 宿主约定（导出时生成）
   - **系统临时目录（\`<STUDYMATE_SCRATCH>\`）**：宿主提供的系统临时目录记为 \`<STUDYMATE_SCRATCH>\`，只放不需要留存的中间文件；需要后续步骤读到的内容一律写在 \`<LEARN_WORKSPACE>\` 或 \`<subject_path>/.stage/\` 之下，不拿临时目录当中转站。
 - **命令执行与沙箱策略**：
   - **路径与转义**：参数必须使用完整绝对路径，统一单引号包裹；严禁未转义拼接学生输入。
-  - **沙箱策略（run_command）**：优先在标准沙箱执行（\`BypassSandbox: false\`）；仅在需要外部网络抓取（\`image-scout\` 采图、\`learning-coach\` 读来源原文）、调用本地 CLI 导出或工作区外部目录搬移时提权使用 \`BypassSandbox: true\`，且提权时保持 \`toolAction\` 与 \`toolSummary\` 逐字一致。
+  - **命令执行（run_command）**：按 Antigravity 标准 \`run_command\` 参数调用（传入 \`CommandLine\`、\`WaitMsBeforeAsync\` 与简洁的 \`toolSummary\`，长耗时命令按需设置 \`NotificationTimeoutSeconds\`；Windows 环境使用 PowerShell 5.1 语法且禁用 \`&&\`/\`||\`）。涉及网络抓取、本地 CLI 导出或工作区外路径时遵循宿主原生审批，不得虚构不存在的参数，也不要靠反复重试绕过权限边界。
 - **逐次显式传参与状态幂等**：工具调用之间不假设环境变量、工作目录（Cwd）或 shell 状态保留；导出与外部命令每次都在同一条命令里写全参数。跨会话只信任盘上真实存在的文件（\`MEMORY.yaml\`、\`curriculum.yaml\`、\`progress.yaml\`、\`misconceptions.yaml\`、\`learning-records/\`），严禁以聊天记忆替代磁盘恢复。
 - **原样无损搬运与质量防线**：子代理交付物从 \`.stage/.../deliver/\` 搬入科目目录时，必须保留原有相对路径，用标准文件复制工具原样合并，严禁通过 LLM 转录重写导致长文本或代码截断。合并前按各自领域的自查清单逐项核对（大纲按 \`<root>/schemas/curriculum.schema.json\`、图片库按 \`pool.md\` 七列与命名规范、课件内容格式按 \`::: \` 指令与锚点逐字对账）；自查没过严禁合盘。
 - **导出产物呈现与导读 Artifact**：导出完成后，总控在回复中提供可点击的绝对文件超链接（\`[打开课件：<标题>](file://<绝对路径>)\`），提示学生用现代浏览器打开享受阅读与离线 KaTeX 公式；同时可在 \`<appDataDir>/brain/<conversation-id>/\` 输出一份伴学 Markdown Artifact（如包含 Mermaid 依赖拓扑的路线图或本节核心导读），提升伴学阅读体验。
@@ -53,7 +53,7 @@ export const AGY_HOST_GUIDE = `## Antigravity 宿主约定（导出时生成）
 
 export const AGY_BOOTSTRAP = `0. **定位工作区与引擎**：按“Antigravity 宿主约定”从本技能文件定位 \`<root>\`。学习工作区按以下顺序选定并记为 \`<LEARN_WORKSPACE>\`：用户本次明确指定的目录 → 非空环境变量 \`LIANGSHENG_STUDY_WORKSPACE\` / \`STUDYMATE_WORKSPACE\` → 非空 \`LEARN_WORKSPACE\` → 默认使用 \`~/StudyMate\`。
    - **首次初始化**：在选定工作区创建 \`.learning/subjects/\`，并在缺失时从 \`<root>/templates/records/MEMORY.yaml\` 复制初始化 \`.learning/MEMORY.yaml\`；保留已有科目与记忆。向学生清晰说明实际学习工作区。
-   - **执行准备**：本插件不含引擎脚本，校验按“Antigravity 宿主约定”逐项自查，导出用本地 CLI \`studymate export\`（或 \`node "<ENGINE_ROOT>/bin/studymate.mjs" export\`，需要 Node 与一份 React），复盘导图用 \`studymate summary-map\`。工作区直接就是配置好的那一个，不另建临时工作区。`;
+   - **执行准备**：本插件不含引擎脚本，校验按“Antigravity 宿主约定”逐项自查，导出用本地 CLI \`studymate export --workspace "<LEARN_WORKSPACE>"\`（或 \`node "<ENGINE_ROOT>/bin/studymate.mjs" export --workspace "<LEARN_WORKSPACE>"\`，需要 Node 与一份 React），复盘导图用 \`studymate summary-map "<输入.json>" "<subject_path>/reference/复盘导图/每日复盘导图-<YYYY-MM-DD>.svg"\`。工作区直接就是配置好的那一个，不另建临时工作区。`;
 
 export const AGY_INTAKE = `## 新科目盘问（总控执行，交互式单题推进）
 
@@ -87,7 +87,7 @@ export const AGY_RECORD_CONTINUITY = `## Antigravity 学习档案与状态连续
 1. **共享记忆（\`MEMORY.yaml\`）**：维护学生跨科目的能力水平、已被证明有效的讲解偏好、常犯思维卡点。稳定的领域基础在此更新，下一门课自动继承，无需重复自我介绍。
 2. **科目使命（\`MISSION.md\`）**：记录当前科目的终极现实目标、目标层级、约束条件（\`## Constraints\`）与主线项目方案。
 3. **大纲与进度（\`curriculum.yaml\` / \`progress.yaml\`）**：大纲记录拓扑依赖 DAG 与节点类型（${KIND_LIST}）；进度表记录各节点的学习状态（${NODE_STATUS_LIST}）——三档，掌握度字段已取消（不再写 \`mastery\`；旧文件里的旧六档状态读进来时自动映射）。
-4. **误解记录与学习记录（\`misconceptions.yaml\` / \`learning-records/\`）**：误解只写 \`misconceptions.yaml\` 一处（progress.yaml 不再重复存）；实验课验收结论写进学习记录。\`assessments/\` 与 \`sessions/\` 已退役——不再产生新文件，旧文件保留可读。
+4. **误解记录、学习记录与复盘导图（\`misconceptions.yaml\` / \`learning-records/\` / \`reference/复盘导图/\`）**：误解只写 \`misconceptions.yaml\` 一处（progress.yaml 不再重复存），并同步维护人类可读的 \`reference/错题本.md\`；实验课验收结论写进学习记录；每日复盘导图落盘到 \`reference/复盘导图/每日复盘导图-<YYYY-MM-DD>.svg\`（向下兼容根目录历史旧导图）。\`assessments/\` 与 \`sessions/\` 已退役——不再产生新文件，旧文件保留可读。
 5. **恢复会话时**：先读 \`.learning/MEMORY.yaml\`、当前科目的 \`progress.yaml\` 与 \`misconceptions.yaml\`、最近的学习记录，核对盘上真实产物后直接从断点继续，不重新询问整套开场。
 `;
 
@@ -107,8 +107,6 @@ export function roleBoundary(role) {
 - 汇报时输出已完成产物的清单、要点判断与自检结论，由总控搬运、渲染和校验。
 `;
 }
-
-export const AGY_ROLE_BOUNDARY = roleBoundary('');
 
 export const AGY_PROTOCOL_BOUNDARY = `## Antigravity 内部规范
 

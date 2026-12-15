@@ -410,6 +410,8 @@ const groups = {
       'scripts/tests/test_host_qa_preset.mjs',
       // 凉笙学习融合扩展：双模规划、双轨错题本、三类演练场原型、复盘导图 CLI 与打印模式。
       'scripts/tests/test_liangsheng_fusion.mjs',
+      // CLI MVP 与思维模型管线：离线思维模型清单、sanitize-svg、handoff-check / handoff-apply 核验归档与模板回归。
+      'scripts/tests/test_cli_mvp.mjs',
     ],
   },
   '--static': {

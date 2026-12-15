@@ -1,0 +1,5 @@
+export/
+.learning/local-env.yaml
+.learning/subjects/*/.stage/
+.DS_Store
+Thumbs.db

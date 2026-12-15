@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
+import { installAntigravityTopSkill } from '../../bin/antigravity/antigravity-plugin.mjs';
 import { renderSummaryMapSvg, writeSummaryMapSvg } from '../../lib/export/summary-map.ts';
 import { ROOT, tempDir } from './fixtures/tools.mjs';
 
@@ -426,4 +427,180 @@ test('多学科资料目录分层治理与阅读端分组渲染逻辑就位', ()
   for (const marker of ['.smb-refgroup', '.smb-refgroup__head', '核心台账', 'renderRefGroups']) {
     assert.ok(clientJs.includes(marker), `lib/client.js 应支持参考资料子目录分组折叠：${marker}`);
   }
+});
+
+test('形态一融合：边讲边画、复述双图 Diff、画面约定与思维模型沉淀规范就位', () => {
+  const agentsRule = readText('skills', 'platforms', 'antigravity', 'rules', 'AGENTS.md');
+  for (const marker of ['图解快闪', '快速图解']) {
+    assert.ok(agentsRule.includes(marker), `AGENTS.md 缺少快闪触发词：${marker}`);
+  }
+
+  const tutorSkill = readText('skills', 'liangsheng', 'liangsheng-tutor', 'SKILL.md');
+  const tutorVisRef = readText('skills', 'liangsheng', 'liangsheng-tutor', 'references', 'visualization.md');
+  const tutorHandoffRef = readText('skills', 'liangsheng', 'liangsheng-tutor', 'references', 'handoff-template.md');
+  for (const marker of [
+    'references/visualization.md',
+    'references/handoff-template.md',
+    'visual_metaphors',
+    '<agent-embed>',
+    'sanitize-svg',
+  ]) {
+    assert.ok(tutorSkill.includes(marker), `liangsheng-tutor/SKILL.md 缺少融合索引或契约：${marker}`);
+  }
+  for (const marker of [
+    'data-step',
+    'data-say',
+    '你讲的模型',
+    '校准版',
+    '单图 Tab',
+    '真图而非方框装字',
+    '防剧透',
+    '严禁把尚未推进的后续微概念提前塞进同一张步进图',
+    'opacity: 0.42',
+    'var(--',
+    'sanitize-svg',
+  ]) {
+    assert.ok(tutorVisRef.includes(marker), `liangsheng-tutor/references/visualization.md 缺少可视化契约：${marker}`);
+  }
+  for (const marker of [
+    'visual_metaphors',
+    '待沉淀思维模型',
+    '最多 3–5 条',
+    'sanitize-svg',
+    'handoff-check',
+    'needs_delayed_recheck',
+    'verified_prerequisites',
+  ]) {
+    assert.ok(tutorHandoffRef.includes(marker), `liangsheng-tutor/references/handoff-template.md 缺少交接契约：${marker}`);
+  }
+
+  const controllerSkill = readText('skills', 'liangsheng', 'liangsheng-learning', 'SKILL.md');
+  const controllerSyncRef = readText('skills', 'liangsheng', 'liangsheng-learning', 'references', 'dispatch-and-sync.md');
+  for (const marker of [
+    'references/dispatch-and-sync.md',
+    'reference/思维模型/',
+    'visual_metaphors',
+    '图解快闪',
+    '快速图解',
+    '不建课',
+    'handoff-check',
+    'handoff-apply',
+    'sanitize-svg',
+    'studymate export',
+  ]) {
+    assert.ok(controllerSkill.includes(marker), `liangsheng-learning/SKILL.md 缺少总控融合与 CLI 契约：${marker}`);
+  }
+  for (const marker of [
+    'visual_metaphors',
+    '最多 3–5 条',
+    'sanitize-svg',
+    'handoff-check',
+    'handoff-apply',
+    'summary-map',
+  ]) {
+    assert.ok(controllerSyncRef.includes(marker), `liangsheng-learning/references/dispatch-and-sync.md 缺少派单/CLI 契约：${marker}`);
+  }
+  assert.match(controllerSkill, /studymate\.mjs"\s+sanitize-svg/, 'liangsheng-learning/SKILL.md 须显式接入 studymate sanitize-svg CLI');
+  assert.match(controllerSkill, /studymate\.mjs"\s+handoff-check/, 'liangsheng-learning/SKILL.md 须显式接入 studymate handoff-check CLI');
+  assert.match(controllerSkill, /studymate\.mjs"\s+handoff-apply/, 'liangsheng-learning/SKILL.md 须显式接入 studymate handoff-apply CLI');
+  assert.match(controllerSyncRef, /studymate\.mjs"\s+sanitize-svg/, 'dispatch-and-sync.md 须提供 studymate sanitize-svg 命令');
+  assert.match(controllerSyncRef, /studymate\.mjs"\s+handoff-check/, 'dispatch-and-sync.md 须提供 studymate handoff-check 命令');
+  assert.match(controllerSyncRef, /studymate\.mjs"\s+handoff-apply/, 'dispatch-and-sync.md 须提供 studymate handoff-apply 命令');
+
+  const coachSkill = readText('skills', 'roles', 'learning-coach', 'SKILL.md');
+  for (const marker of ['真图而非方框装字', '反暗号与完整表达']) {
+    assert.ok(coachSkill.includes(marker), `learning-coach/SKILL.md 缺少配图规范标记：${marker}`);
+  }
+
+  const ownerDoc = readText('docs', '规范', '文件归属.md');
+  assert.ok(ownerDoc.includes('reference/思维模型/'), '文件归属.md 应登记 reference/思维模型/ 目录归属');
+});
+
+test('v3 大师教学引擎：teaching-playbook 存在性、主 Skill 指针与安装渲染可达性', (t) => {
+  const playbookPath = path.join(ROOT, 'skills', 'liangsheng', 'liangsheng-tutor', 'references', 'teaching-playbook.md');
+  assert.ok(fs.existsSync(playbookPath), 'liangsheng-tutor/references/teaching-playbook.md 必须存在');
+  const rawPlaybook = fs.readFileSync(playbookPath);
+  assert.equal(rawPlaybook[0] === 0xef && rawPlaybook[1] === 0xbb && rawPlaybook[2] === 0xbf, false, 'teaching-playbook.md 不得含 UTF-8 BOM');
+  const playbook = rawPlaybook.toString('utf8');
+  assert.doesNotMatch(playbook, /\r/, 'teaching-playbook.md 必须使用 LF 换行');
+
+  for (const marker of [
+    '学习状态识别与冲突裁决顺序',
+    '痛点先于定义',
+    '三阶渐隐示范',
+    '轻预测撞车',
+    '四步误解外科手术',
+    '四级帮助强度与两轮补救映射',
+    '费曼禁词反讲与迁移检验',
+    '人文社科高阶思辨',
+    '桑德尔式两难追问',
+    '钢铁人辩护',
+    '长对话防漂移与反模式黑名单',
+    '学生最近独立发现',
+  ]) {
+    assert.ok(playbook.includes(marker), `teaching-playbook.md 缺少核心模块或契约：${marker}`);
+  }
+
+  const tutorSkill = readText('skills', 'liangsheng', 'liangsheng-tutor', 'SKILL.md');
+  for (const marker of [
+    'references/teaching-playbook.md',
+    '在首次回顾、讲解或出题前必读',
+    '核心声纹锚',
+    '回位短锚',
+    '每约 15 轮',
+    '每轮围绕 1 个微目标',
+    '先讲懂再追问（废除课前盲猜）',
+    '本轮只讲不考',
+    '去术语大白话反讲',
+  ]) {
+    assert.ok(tutorSkill.includes(marker), `liangsheng-tutor/SKILL.md 缺少 v3 教法指针或核心约束：${marker}`);
+  }
+  for (const rule of [
+    '当轮停止教学、不塞新内容并按交接规则处理断点',
+    '喊停则立即停教并按规则写断点',
+    '同构教学例',
+    '渐隐是跨轮过程',
+    '探索预测与普通求助不计入正式补救',
+    '课堂语言边界',
+  ]) {
+    assert.ok(playbook.includes(rule), `teaching-playbook.md 缺少关键行为约束：${rule}`);
+  }
+  assert.ok(playbook.length >= 2500, 'teaching-playbook.md 应保持完整教学剧本正文，不得被掏空成仅剩关键词');
+  assert.ok(tutorSkill.includes('当轮停止教学、不塞新内容'), 'liangsheng-tutor/SKILL.md 必须明示喊停时停止教学且不塞新内容');
+
+  const mentorPersona = readText('templates', 'personas', 'mentor.md');
+  assert.match(mentorPersona, /^## 核心声纹锚$/m, 'templates/personas/mentor.md 必须包含精确标题 ## 核心声纹锚');
+  assert.match(mentorPersona, /^## 回位短锚$/m, 'templates/personas/mentor.md 必须包含精确标题 ## 回位短锚');
+  for (const marker of ['## 出身与治学本能', '## 情境触发表', '## 正向语言边界', '## 对话短交换样例']) {
+    assert.ok(mentorPersona.includes(marker), `templates/personas/mentor.md 缺少 v3 范式章节：${marker}`);
+  }
+  assert.doesNotMatch(mentorPersona, /太棒了！/, 'templates/personas/mentor.md 不得包含夸张客服腔反面台词');
+
+  // 验证安装渲染后 references/teaching-playbook.md 随顶层入口一同落盘并从渲染后的 SKILL.md 可达
+  const sandbox = tempDir(t, 'liangsheng-v3-install-');
+  const pluginDir = path.join(sandbox, 'plugin');
+  const skillsDir = path.join(sandbox, 'skills');
+  const installed = installAntigravityTopSkill({ pluginDir, skillsDir, engineRoot: ROOT });
+
+  const tutorEntry = installed.skills.find((item) => item.name === 'liangsheng-tutor');
+  assert.ok(tutorEntry, 'installAntigravityTopSkill 应安装 liangsheng-tutor');
+  const renderedSkill = fs.readFileSync(installed.tutorSkillFile, 'utf8');
+  assert.ok(
+    renderedSkill.includes('[references/teaching-playbook.md](references/teaching-playbook.md)'),
+    '渲染后的 liangsheng-tutor/SKILL.md 必须保留指向 references/teaching-playbook.md 的相对链接',
+  );
+
+  const renderedPlaybookFile = path.join(installed.tutorSkillDir, 'references', 'teaching-playbook.md');
+  assert.ok(fs.existsSync(renderedPlaybookFile), '安装渲染后的 liangsheng-tutor 目录必须包含 references/teaching-playbook.md');
+  assert.ok(tutorEntry.files.includes(renderedPlaybookFile), 'installAntigravityTopSkill 返回的 files 清单应登记 rendered teaching-playbook.md');
+  const renderedPlaybookBuf = fs.readFileSync(renderedPlaybookFile);
+  assert.equal(
+    renderedPlaybookBuf[0] === 0xef && renderedPlaybookBuf[1] === 0xbb && renderedPlaybookBuf[2] === 0xbf,
+    false,
+    '渲染后的 teaching-playbook.md 不得含 UTF-8 BOM',
+  );
+  const renderedPlaybookText = renderedPlaybookBuf.toString('utf8');
+  assert.doesNotMatch(renderedPlaybookText, /\r/, '渲染后的 teaching-playbook.md 必须使用 LF');
+  assert.doesNotMatch(renderedPlaybookText, /\{\{[A-Z][A-Z0-9_]*\}\}/, '渲染后的 teaching-playbook.md 不得残留占位符');
+  assert.equal(renderedPlaybookText, playbook, '渲染后的 teaching-playbook.md 必须与源文件全文一致');
 });

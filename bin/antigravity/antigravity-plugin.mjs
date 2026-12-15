@@ -327,7 +327,51 @@ export function replaceTargets(entries, staging, { rename = fs.renameSync, syncD
 
 export const TOP_LEVEL_SKILLS = ['liangsheng-learning', 'liangsheng-tutor'];
 
-/** Validate top-level entry skill targets and render templates in memory before writing. */
+function collectTopSkillSourceFiles(skillSourceDir) {
+  const entries = [];
+  const walk = (dir) => {
+    for (const name of fs.readdirSync(dir).sort()) {
+      if (name === '__pycache__' || name.endsWith('.pyc')) continue;
+      const full = path.join(dir, name);
+      const stat = fs.lstatSync(full);
+      if (stat.isSymbolicLink()) throw new Error(`插件资源不能是符号链接：${full}`);
+      if (stat.isDirectory()) walk(full);
+      else if (stat.isFile()) {
+        const relPath = path.relative(skillSourceDir, full);
+        entries.push({ srcFile: full, relPath, relPosix: relPath.split(path.sep).join('/') });
+      }
+    }
+  };
+  walk(skillSourceDir);
+  entries.sort((a, b) => {
+    if (a.relPosix === 'SKILL.md') return -1;
+    if (b.relPosix === 'SKILL.md') return 1;
+    return a.relPosix.localeCompare(b.relPosix);
+  });
+  return entries;
+}
+
+function assertSafeTopSkillTarget(destDir, relPath, skillName) {
+  const relPosix = relPath.split(path.sep).join('/');
+  const parts = relPosix.split('/');
+  let current = destDir;
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    current = path.join(current, parts[i]);
+    const dirStat = assertNotSymlink(current, `顶层技能子目录 (${skillName}/${parts.slice(0, i + 1).join('/')})`);
+    if (dirStat && !dirStat.isDirectory()) {
+      throw new Error(`顶层技能子目录位置存在同名非目录文件：${current}`);
+    }
+  }
+  const destFile = path.join(destDir, relPath);
+  const label = relPosix === 'SKILL.md' ? `顶层技能文件 (${skillName})` : `顶层技能附属文件 (${skillName}/${relPosix})`;
+  const destFileStat = assertNotSymlink(destFile, label);
+  if (destFileStat && !destFileStat.isFile()) {
+    throw new Error(`${label}位置不是普通文件：${destFile}`);
+  }
+  return destFile;
+}
+
+/** Validate top-level entry skill targets and render templates + companion files in memory before writing. */
 export function prepareAntigravityTopSkills({
   pluginDir = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'studymate'),
   skillsDir = path.join(os.homedir(), '.gemini', 'config', 'skills'),
@@ -344,7 +388,8 @@ export function prepareAntigravityTopSkills({
   const prepared = [];
 
   for (const name of TOP_LEVEL_SKILLS) {
-    const templatePath = path.join(source, 'skills', 'liangsheng', name, 'SKILL.md');
+    const skillSourceDir = path.join(source, 'skills', 'liangsheng', name);
+    const templatePath = path.join(skillSourceDir, 'SKILL.md');
     if (!fs.existsSync(templatePath)) {
       throw new Error(`Antigravity 顶层入口 Skill 模板不存在：${templatePath}`);
     }
@@ -354,58 +399,109 @@ export function prepareAntigravityTopSkills({
     if (destDirStat && !destDirStat.isDirectory()) {
       throw new Error(`顶层技能目录位置存在同名非目录文件：${destDir}`);
     }
-    const destFileStat = assertNotSymlink(destFile, `顶层技能文件 (${name})`);
-    if (destFileStat && !destFileStat.isFile()) {
-      throw new Error(`顶层技能文件位置不是普通文件：${destFile}`);
+
+    const sourceFiles = collectTopSkillSourceFiles(skillSourceDir);
+    const files = [];
+    let renderedSkill = '';
+
+    for (const entry of sourceFiles) {
+      const targetFile = assertSafeTopSkillTarget(destDir, entry.relPath, name);
+      const ext = path.extname(entry.srcFile).toLowerCase();
+      let content;
+      if (ext === '.md') {
+        const rendered = normalizeLfText(fs.readFileSync(entry.srcFile, 'utf8'))
+          .replaceAll('{{PLUGIN_ROOT}}', () => pluginPosix)
+          .replaceAll('{{ENGINE_ROOT}}', () => enginePosix);
+        const placeholderPattern = entry.relPosix === 'SKILL.md' ? /\{\{[^}]+\}\}/ : /\{\{[A-Z][A-Z0-9_]*\}\}/;
+        const leftover = rendered.match(placeholderPattern);
+        if (leftover) {
+          const scopeLabel = entry.relPosix === 'SKILL.md'
+            ? `顶层入口 Skill (${name})`
+            : `顶层入口 Skill 附属文档 (${name}/${entry.relPosix})`;
+          throw new Error(`${scopeLabel} 存在未替换占位符：${leftover[0]}`);
+        }
+        content = rendered;
+        if (entry.relPosix === 'SKILL.md') renderedSkill = rendered;
+      } else if (TEXT_EXTS.has(ext) || path.basename(entry.srcFile) === 'LICENSE') {
+        content = normalizeLfText(fs.readFileSync(entry.srcFile, 'utf8'));
+      } else {
+        content = fs.readFileSync(entry.srcFile);
+      }
+      files.push({ relPath: entry.relPath, relPosix: entry.relPosix, destFile: targetFile, content });
     }
 
-    const rendered = normalizeLfText(fs.readFileSync(templatePath, 'utf8'))
-      .replaceAll('{{PLUGIN_ROOT}}', pluginPosix)
-      .replaceAll('{{ENGINE_ROOT}}', enginePosix);
-    const leftover = rendered.match(/\{\{[^}]+\}\}/);
-    if (leftover) {
-      throw new Error(`顶层入口 Skill (${name}) 存在未替换占位符：${leftover[0]}`);
-    }
-    prepared.push({ name, destDir, destFile, rendered });
+    prepared.push({ name, destDir, destFile, rendered: renderedSkill, files });
   }
   return { resolvedSkillsDir, prepared };
 }
 
-/** Deploy the top-level Antigravity entry skills referencing the built plugin and local engine. */
+function mkdirTracked(targetDir, createdDirs) {
+  const missing = [];
+  let cursor = path.resolve(targetDir);
+  while (cursor && !fs.existsSync(cursor)) {
+    missing.unshift(cursor);
+    const next = path.dirname(cursor);
+    if (next === cursor) break;
+    cursor = next;
+  }
+  for (const dir of missing) {
+    fs.mkdirSync(dir);
+    createdDirs.push(dir);
+  }
+}
+
+/** Deploy the top-level Antigravity entry skills (and companion files) referencing the built plugin and local engine. */
 export function installAntigravityTopSkill({
   pluginDir = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'studymate'),
   skillsDir = path.join(os.homedir(), '.gemini', 'config', 'skills'),
   engineRoot = source,
   writeFile = fs.writeFileSync,
 } = {}) {
-  const { prepared } = prepareAntigravityTopSkills({ pluginDir, skillsDir, engineRoot });
+  const { resolvedSkillsDir, prepared } = prepareAntigravityTopSkills({ pluginDir, skillsDir, engineRoot });
 
-  const backups = [];
+  const fileBackups = [];
+  const createdDirs = [];
   try {
+    mkdirTracked(resolvedSkillsDir, createdDirs);
     for (const item of prepared) {
-      const createdDir = !fs.existsSync(item.destDir);
-      const existed = fs.existsSync(item.destFile);
-      const previous = existed ? fs.readFileSync(item.destFile) : null;
-      fs.mkdirSync(item.destDir, { recursive: true });
-      backups.push({ destDir: item.destDir, destFile: item.destFile, createdDir, existed, previous });
-      writeFile(item.destFile, item.rendered, 'utf8');
+      mkdirTracked(item.destDir, createdDirs);
+      for (const file of item.files) {
+        mkdirTracked(path.dirname(file.destFile), createdDirs);
+        const existed = fs.existsSync(file.destFile);
+        const previous = existed ? fs.readFileSync(file.destFile) : null;
+        fileBackups.push({ destFile: file.destFile, existed, previous });
+        if (typeof file.content === 'string') {
+          writeFile(file.destFile, file.content, 'utf8');
+        } else {
+          writeFile(file.destFile, file.content);
+        }
+      }
     }
   } catch (error) {
-    for (const entry of backups.reverse()) {
+    for (const entry of fileBackups.reverse()) {
       try {
         if (entry.existed && entry.previous !== null) fs.writeFileSync(entry.destFile, entry.previous);
-        else {
-          removeTreeSync(entry.destFile);
-          if (entry.createdDir) fs.rmdirSync(entry.destDir);
-        }
+        else removeTreeSync(entry.destFile);
       } catch (restoreError) {
         console.warn(`顶层入口 Skill 回滚清理失败（${entry.destFile}）：${restoreError?.message || restoreError}`);
+      }
+    }
+    for (const dir of createdDirs.reverse()) {
+      try {
+        fs.rmdirSync(dir);
+      } catch {
+        // Directory may still contain pre-existing user files.
       }
     }
     throw error;
   }
 
-  const skills = prepared.map(item => ({ name: item.name, skillDir: item.destDir, skillFile: item.destFile }));
+  const skills = prepared.map(item => ({
+    name: item.name,
+    skillDir: item.destDir,
+    skillFile: item.destFile,
+    files: item.files.map(file => file.destFile),
+  }));
   const primary = skills[0];
   const tutor = skills.find(item => item.name === 'liangsheng-tutor');
   return {

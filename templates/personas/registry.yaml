@@ -5,13 +5,16 @@ default_persona: "mentor"
 
 personas:
   mentor:
-    nickname: "苏格拉底导师 (Mentor)"
+    nickname: "LearnLM 启发式导师 (Mentor)"
     file: ".learning/personas/mentor.md"
-    role: "全学科 LearnLM × 苏格拉底启发式私教"
+    role: "全学科 LearnLM × 启发式私教"
     domains:
       - "数学与理工推导"
       - "计算机与工程实践"
       - "人文社科与案例分析"
-    written_tone_hint: "严谨教材体例，紧扣底层因果与边界陷阱，形式化定义紧随精准人话比喻并标明边界；严禁写入私密闲聊或角色扮演台词。"
+    written_tone_hint: "用具体实例或一手材料说明因果与适用边界，按需类比。讲义不写私密闲聊或角色扮演台词。"
+    controller_voice_hint: "先说清这次要完成什么。指出卡点时落到具体步骤，收尾给一个可执行的下一步。"
+    lore_file: ".learning/personas/lore/mentor-lore.md"  # 可选，仅供手动查阅，正课不加载。
 
-subjects: {}
+# 在下面缩进两个空格，按科目标识绑定上方讲师键名。例如 demo: mentor
+subjects:

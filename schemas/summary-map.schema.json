@@ -5,6 +5,7 @@
   "type": "object",
   "additionalProperties": true,
   "properties": {
+    "date": { "type": "string", "format": "date", "description": "未指定 subtitle 时显示为副标题" },
     "eyebrow": { "type": "string" },
     "title": { "type": "string" },
     "subtitle": { "type": "string" },
@@ -31,6 +32,8 @@
         "properties": {
           "number": { "type": "integer", "minimum": 1 },
           "label": { "type": "string" },
+          "title": { "type": "string" },
+          "reason": { "type": "string" },
           "mistake": { "type": "string" },
           "fix": { "type": "string" }
         }
@@ -38,7 +41,7 @@
     },
     "branches": {
       "type": "array",
-      "description": "1 至 6 条复盘分支（上限 6 条由 studymate summary-map 在代码层校验）",
+      "description": "必填，1 至 6 条，单侧最多 3 条。仓库 schema 子集不支持 maxItems，分支上限、左右布局及错题计数由 validateSummaryMapInput 校验。",
       "minItems": 1,
       "items": {
         "type": "object",
@@ -51,14 +54,20 @@
           "rule": { "type": "string" },
           "detail": { "type": "string" },
           "items": { "type": "array", "items": { "type": "string" } },
+          "nodes": { "type": "array", "items": { "type": "string" }, "description": "items 的别名" },
+          "ok": { "type": "string" },
+          "fix": { "type": "string" },
           "check": { "type": "string" },
           "check_fix": { "type": "string" },
           "error": {
-            "type": "object",
+            "type": ["object", "string"],
+            "minLength": 1,
             "additionalProperties": true,
             "properties": {
               "number": { "type": "integer", "minimum": 1 },
               "label": { "type": "string" },
+              "title": { "type": "string" },
+              "reason": { "type": "string" },
               "mistake": { "type": "string" },
               "fix": { "type": "string" }
             }

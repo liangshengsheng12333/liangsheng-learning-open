@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { parseArgs } from 'node:util';
 import { moveIntoPlace } from './shared/fs-swap.mjs';
 import { removeTreeSync } from '../lib/util/fs-remove.mjs';
 import { adaptSkill } from './shared/skill-compat.mjs';
@@ -28,6 +29,10 @@ https://github.com/Miaotofu01/Study-Mate/releases/latest/download/studymate-open
 用法：studymate [install] [--workspace <目录>] [--profile <名称>] [--mode standalone|native] [--dsh <dsh 路径>]
       studymate export [--workspace <目录>] [--out <目录>] [--subject <slug>] [--json] [--quiet]
       studymate summary-map <input.json> <output.svg>
+      studymate sanitize-svg <input.svg> [output.svg] [--in-place] [--json]
+      studymate sanitize-svg --input <input.svg> (--output <output.svg> | --in-place) [--json]
+      studymate handoff-check --workspace <dir> --file <handoff.md> [--json]
+      studymate handoff-apply --workspace <dir> --file <handoff.md> [--json]
       studymate build-plugin [--output <目录>]（开发者构建）
       studymate build-antigravity [--output <目录> | --install]（Antigravity 插件构建）
       studymate --help | --version
@@ -44,6 +49,9 @@ https://github.com/Miaotofu01/Study-Mate/releases/latest/download/studymate-open
 安装器不会安装或升级 dsh，也不会重启正在运行的会话。
 
 更新使用相同的 install 命令，沿用已有学习工作区。
+sanitize-svg 生成静态 SVG，原位替换必须指定 --in-place。
+handoff-check 只读核验，handoff-apply 复核通过后归档。未通过时退出 1，保留待办。
+--json 输出一行 JSON。交接状态为 ready、blocked 或 needs_delayed_recheck。
 export 把学习工作区导成能离线打开的自包含页面：Antigravity / Codex 侧课完默认导一份，
 DSH 侧按需（学生说“导出一份能离线看的”才跑）。落点默认 <工作区>/export/，不需要 DSH；
 它要一份 React（npm i -g react react-dom，或设 STUDYMATE_REACT_DIR 指过去）。
@@ -520,6 +528,39 @@ export function parseExportArgs(args) {
   return options;
 }
 
+async function learningCommand([command, ...args]) {
+  if (args.length === 1 && ['-h', '--help'].includes(args[0])) return console.log(help);
+  const json = args.includes('--json');
+  try {
+    if (command === 'sanitize-svg') {
+      const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
+        input: { type: 'string' }, output: { type: 'string' }, 'in-place': { type: 'boolean' }, json: { type: 'boolean' },
+      } });
+      const input = values.input ?? positionals.shift();
+      const output = values.output ?? positionals.shift();
+      if (!input || positionals.length || Boolean(output) === Boolean(values['in-place'])) {
+        throw new Error('用法：studymate sanitize-svg <input.svg> (<output.svg> | --in-place) [--json]');
+      }
+      const { sanitizeSvgFile } = await import('../lib/export/svg-sanitize.ts');
+      const result = sanitizeSvgFile(input, output);
+      console.log(json ? JSON.stringify(result) : `已生成静态 SVG：${result.output}（${result.width} × ${result.height}）`);
+      return;
+    }
+    const { values } = parseArgs({ args, options: {
+      workspace: { type: 'string' }, file: { type: 'string' }, json: { type: 'boolean' },
+    } });
+    if (!values.workspace || !values.file) throw new Error(`用法：studymate ${command} --workspace <dir> --file <handoff.md> [--json]`);
+    const { processHandoff } = await import('../lib/data/handoff.ts');
+    const result = processHandoff(values.workspace, values.file, command === 'handoff-apply');
+    console.log(JSON.stringify(result, null, json ? undefined : 2));
+    if (!result.ok) process.exitCode = 1;
+  } catch (error) {
+    if (!json) throw error;
+    console.log(JSON.stringify({ ok: false, status: 'blocked', errors: [error.message] }));
+    process.exitCode = 1;
+  }
+}
+
 export async function main(args = process.argv.slice(2)) {
   try {
     if (args.length === 1 && ['--help', '-h'].includes(args[0])) console.log(help);
@@ -530,6 +571,9 @@ export async function main(args = process.argv.slice(2)) {
       // 也保证「没装 React 的机器上跑 install」不会因为解析 React 而失败。
       const { exportCommand } = await import('../lib/export/cli.ts');
       process.exitCode = await exportCommand(options);
+    }
+    else if (['sanitize-svg', 'handoff-check', 'handoff-apply'].includes(args[0])) {
+      await learningCommand(args);
     }
     else if (args[0] === 'summary-map') {
       let inputPath;

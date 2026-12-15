@@ -55,12 +55,27 @@ test('导出的 Antigravity ZIP 是一份完整的插件：角色、技能、sch
     }
   }
 
-  // Verify rich prompts in agents
-  assert.ok(fs.readFileSync(path.join(plugin, 'agents/resource-scout.md'), 'utf8').includes('资料收集准则与分级'));
-  assert.ok(fs.readFileSync(path.join(plugin, 'agents/image-scout.md'), 'utf8').includes('采图与编排准则'));
-  assert.ok(fs.readFileSync(path.join(plugin, 'agents/curriculum-designer.md'), 'utf8').includes('课程设计核心准则'));
-  assert.ok(fs.readFileSync(path.join(plugin, 'agents/learning-coach.md'), 'utf8').includes('课件编写核心准则'));
-  assert.ok(fs.readFileSync(path.join(plugin, 'agents/practice-evaluator.md'), 'utf8').includes('四层练习架构'));
+  // Verify lean agent structure, <ENGINE_ROOT> handoff, no duplicated headers, and preserved SKILL.md contracts
+  const roleCoreContracts = {
+    'resource-scout': '四类信源分类深搜',
+    'image-scout': 'assets/img/pool/',
+    'curriculum-designer': '生成课程',
+    'learning-coach': '配图（本文件是配图规范的唯一 owner）',
+    'practice-evaluator': '实验课验收',
+  };
+  const removedDuplicateHeaders = ['资料收集准则与分级', '采图与编排准则', '课程设计核心准则', '课件编写核心准则', '四层练习架构'];
+  for (const role of AGENT_ROLES) {
+    const agentContent = fs.readFileSync(path.join(plugin, 'agents', `${role}.md`), 'utf8');
+    for (const section of ['## 角色定位', '## 工具使用指南', '## 宿主执行规范', '## 详细工作流与规范']) {
+      assert.ok(agentContent.includes(section), `Agent ${role} must contain section ${section}`);
+    }
+    assert.ok(agentContent.includes('<ENGINE_ROOT>'), `Agent ${role} must reference <ENGINE_ROOT>`);
+    const [preamble, workflow = ''] = agentContent.split('## 详细工作流与规范');
+    for (const oldHeader of removedDuplicateHeaders) {
+      assert.equal(preamble.includes(oldHeader), false, `Agent ${role} preamble must not duplicate removed header: ${oldHeader}`);
+    }
+    assert.ok(workflow.includes(roleCoreContracts[role]), `Agent ${role} must preserve core SKILL.md contract: ${roleCoreContracts[role]}`);
+  }
 
   // 3. Skills (12 skills)
   assert.equal(fs.readdirSync(path.join(plugin, 'skills')).length, 12);
@@ -900,11 +915,80 @@ test('installPayload respects LIANGSHENG_STUDY_WORKSPACE > STUDYMATE_WORKSPACE >
   const r3 = installPayload({ dshHome, profile: 'web', version: '2.0.4' });
   assert.equal(r3.workspace, fs.realpathSync(wsLiangsheng));
 
-  // Cross-file parity between dispatch-*.md and *-handoff.md templates
-  const learningSkill = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-learning/SKILL.md'), 'utf8');
-  const tutorSkill = fs.readFileSync(path.join(root, 'skills/liangsheng/liangsheng-tutor/SKILL.md'), 'utf8');
-  for (const field of ['workspace', 'subject', 'subject_path', 'lesson_number', 'node_id', 'kind', 'part', 'total_parts', 'persona', 'persona_file']) {
-    assert.ok(learningSkill.includes(`\n${field}:`), `liangsheng-learning dispatch template missing field: ${field}`);
-    assert.ok(tutorSkill.includes(`\n${field}:`), `liangsheng-tutor handoff template missing field: ${field}`);
+  // Cross-file parity between dispatch-*.md and *-handoff.md templates rendered in references/*.md
+  const topPrepared = prepareAntigravityTopSkills({
+    pluginDir: path.join(directory, 'plugins', 'studymate'),
+    skillsDir: path.join(directory, 'skills-rendered'),
+    engineRoot: root,
+  });
+  const learningPrep = topPrepared.prepared.find(item => item.name === 'liangsheng-learning');
+  const tutorPrep = topPrepared.prepared.find(item => item.name === 'liangsheng-tutor');
+  const dispatchRef = learningPrep?.files.find(file => file.relPosix === 'references/dispatch-and-sync.md')?.content || '';
+  const handoffRef = tutorPrep?.files.find(file => file.relPosix === 'references/handoff-template.md')?.content || '';
+  assert.ok(dispatchRef.length > 0, 'liangsheng-learning must render references/dispatch-and-sync.md');
+  assert.ok(handoffRef.length > 0, 'liangsheng-tutor must render references/handoff-template.md');
+
+  const extractTemplateFrontmatter = (markdown, label) => {
+    const match = markdown.match(/```markdown\n---\n([\s\S]*?)\n---\n/);
+    assert.ok(match, `${label} must contain a fenced markdown YAML frontmatter template`);
+    return parseYaml(match[1], { file: label });
+  };
+  const dispatchYaml = extractTemplateFrontmatter(dispatchRef, 'dispatch-and-sync.md');
+  const handoffYaml = extractTemplateFrontmatter(handoffRef, 'handoff-template.md');
+
+  for (const field of ['dispatch_id', 'workspace', 'subject', 'subject_path', 'lesson_number', 'node_id', 'kind', 'part', 'total_parts', 'handoff_batch', 'visual_metaphors', 'persona', 'persona_file']) {
+    assert.ok(Object.hasOwn(dispatchYaml, field), `liangsheng-learning dispatch template missing field: ${field}`);
+    assert.ok(Object.hasOwn(handoffYaml, field), `liangsheng-tutor handoff template missing field: ${field}`);
+  }
+});
+
+test('prepareAntigravityTopSkills recursively renders references/*.md without leftover uppercase placeholders and preserves $&/$$ paths', t => {
+  const directory = fixture(t);
+  const pluginDir = path.join(directory, 'plug-$&-$$-dir', 'studymate');
+  const engineRoot = path.join(directory, 'eng-$&-$$-root');
+  const skillsDir = path.join(directory, 'skills');
+  const pluginPosix = path.resolve(pluginDir).split(path.sep).join('/');
+  const enginePosix = path.resolve(engineRoot).split(path.sep).join('/');
+
+  const { prepared } = prepareAntigravityTopSkills({ pluginDir, skillsDir, engineRoot });
+  const expectedRefs = {
+    'liangsheng-learning': ['SKILL.md', 'references/dispatch-and-sync.md'],
+    'liangsheng-tutor': ['SKILL.md', 'references/handoff-template.md', 'references/visualization.md'],
+  };
+
+  for (const [skillName, relPaths] of Object.entries(expectedRefs)) {
+    const item = prepared.find(entry => entry.name === skillName);
+    assert.ok(item, `Missing prepared top skill: ${skillName}`);
+    const renderedRelPaths = item.files.map(file => file.relPosix);
+    for (const rel of relPaths) {
+      assert.ok(renderedRelPaths.includes(rel), `${skillName} missing companion file: ${rel}`);
+    }
+    for (const file of item.files) {
+      if (!file.relPosix.endsWith('.md')) continue;
+      assert.equal(typeof file.content, 'string');
+      assert.doesNotMatch(file.content, /\{\{[A-Z0-9_]+\}\}/, `${skillName}/${file.relPosix} has unreplaced uppercase placeholder`);
+    }
+  }
+
+  // Verify literal $& and $$ path segments are never corrupted by String.prototype.replaceAll replacement patterns
+  const learningSkill = prepared.find(entry => entry.name === 'liangsheng-learning');
+  const tutorSkill = prepared.find(entry => entry.name === 'liangsheng-tutor');
+  assert.ok(learningSkill.rendered.includes(pluginPosix), 'liangsheng-learning SKILL.md must preserve $& and $$ in PLUGIN_ROOT');
+  assert.ok(learningSkill.rendered.includes(enginePosix), 'liangsheng-learning SKILL.md must preserve $& and $$ in ENGINE_ROOT');
+  const dispatchRef = learningSkill.files.find(file => file.relPosix === 'references/dispatch-and-sync.md').content;
+  assert.ok(dispatchRef.includes(pluginPosix), 'dispatch-and-sync.md must preserve $& and $$ in PLUGIN_ROOT');
+  assert.ok(dispatchRef.includes(enginePosix), 'dispatch-and-sync.md must preserve $& and $$ in ENGINE_ROOT');
+  const visRef = tutorSkill.files.find(file => file.relPosix === 'references/visualization.md').content;
+  assert.ok(visRef.includes(pluginPosix), 'visualization.md must preserve $& and $$ in PLUGIN_ROOT');
+  assert.ok(visRef.includes(enginePosix), 'visualization.md must preserve $& and $$ in ENGINE_ROOT');
+
+  // Verify installAntigravityTopSkill writes companion references/*.md recursively to disk
+  installAntigravityTopSkill({ pluginDir, skillsDir, engineRoot });
+  for (const [skillName, relPaths] of Object.entries(expectedRefs)) {
+    for (const rel of relPaths) {
+      const diskPath = path.join(skillsDir, skillName, ...rel.split('/'));
+      assert.ok(fs.existsSync(diskPath), `Installed companion file missing on disk: ${skillName}/${rel}`);
+      assert.doesNotMatch(fs.readFileSync(diskPath, 'utf8'), /\{\{[A-Z0-9_]+\}\}/);
+    }
   }
 });

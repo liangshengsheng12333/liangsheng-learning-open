@@ -9,6 +9,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { pointerOf, validateAgainstSchema } from '../core/schema.ts';
+
+const inputSchema = JSON.parse(fs.readFileSync(new URL('../../schemas/summary-map.schema.json', import.meta.url), 'utf8'));
 
 export interface SummaryMapError {
   number?: number;
@@ -27,6 +30,7 @@ export interface SummaryMapBranch {
   rule?: string;
   detail?: string;
   items?: string[];
+  nodes?: string[];
   error?: SummaryMapError | string;
   ok?: string;
   fix?: string;
@@ -35,6 +39,7 @@ export interface SummaryMapBranch {
 }
 
 export interface SummaryMapData {
+  date?: string;
   eyebrow?: string;
   title?: string;
   subtitle?: string;
@@ -53,7 +58,7 @@ export interface SummaryMapData {
   legend?: string;
   note_legend?: string;
   footer?: string;
-  branches?: SummaryMapBranch[];
+  branches: SummaryMapBranch[];
   errors?: SummaryMapError[];
 }
 
@@ -245,17 +250,15 @@ function normalizeBranches(
   branches: SummaryMapBranch[],
   topLevelErrors?: SummaryMapError[],
 ): NormalizedBranch[] {
-  const splitAt = Math.ceil(branches.length / 2);
+  // 先给指定方向的分支留位，避免自动分配挤占已指定的一侧。
+  const left = branches.filter(item => item.side === 'left').length;
+  const right = branches.filter(item => item.side === 'right').length;
+  let autoLeft = Math.min(Math.ceil(branches.length / 2), branches.length - right) - left;
   let topErrorIdx = 0;
   const normalized = branches.map((item, idx) => {
-    const side: 'left' | 'right' =
-      item.side === 'left' || item.side === 'right'
-        ? item.side
-        : idx < splitAt
-          ? 'left'
-          : 'right';
+    const side = item.side ?? (autoLeft-- > 0 ? 'left' : 'right');
     const category = item.category || '核心';
-    const items = Array.isArray(item.items) ? item.items : [];
+    const items = item.items ?? item.nodes ?? [];
     const rule = item.rule ?? item.subtitle ?? items[0] ?? '';
     const detail = item.detail ?? (items.length > 1 ? items.slice(1).join(' · ') : '');
     const fromTop = !item.error && Boolean(topLevelErrors && topErrorIdx < topLevelErrors.length);
@@ -367,16 +370,15 @@ function sourceYFor(count: number, index: number): number {
   return 630;
 }
 
-/**
- * 将结构化复盘 JSON 渲染为 2048×1180 的每日复盘思维导图 SVG。
- */
-export function renderSummaryMapSvg(data: SummaryMapData): string {
-  const rawBranches = Array.isArray(data.branches) ? data.branches : [];
-  if (rawBranches.length < 1 || rawBranches.length > 6) {
+/** 结构由随包 schema 决定，布局与跨字段约束在此补齐。 */
+export function validateSummaryMapInput(input: unknown) {
+  const [problem] = validateAgainstSchema(input, inputSchema);
+  if (problem) throw new Error(`summary-map ${pointerOf(problem.path)}: ${problem.message}`);
+  const data = input as SummaryMapData;
+  if (data.branches.length > 6) {
     throw new Error('Use 1 to 6 main branches');
   }
-  const topErrors = Array.isArray(data.errors) ? data.errors : undefined;
-  const branches = normalizeBranches(rawBranches, topErrors);
+  const branches = normalizeBranches(data.branches, data.errors);
   const sides: Record<'left' | 'right', NormalizedBranch[]> = {
     left: branches.filter((item) => item.side === 'left'),
     right: branches.filter((item) => item.side === 'right'),
@@ -391,11 +393,20 @@ export function renderSummaryMapSvg(data: SummaryMapData): string {
     }
   }
 
+  return { data, branches, sides };
+}
+
+/** 将结构化复盘 JSON 渲染为 2048×1180 的每日复盘思维导图 SVG。 */
+export function renderSummaryMapSvg(input: SummaryMapData): string {
+  return renderValidatedMap(validateSummaryMapInput(input));
+}
+
+function renderValidatedMap({ data, branches, sides }: ReturnType<typeof validateSummaryMapInput>): string {
   const colors = buildCategoryColors(branches);
   const title = data.title ?? '学习复盘导图';
   const description = data.description ?? data.subtitle ?? title;
   const eyebrow = data.eyebrow ?? 'LEARNING MAP';
-  const subtitle = data.subtitle ?? '';
+  const subtitle = data.subtitle ?? data.date ?? '';
   const status = data.status ?? '学习记录 · 真实进展';
   const statusFit = fitSingleLine(status, 18, 560, 14);
   const statusW = Math.max(220, Math.min(640, Math.round(statusFit.visualWidth + 56)));
@@ -551,8 +562,7 @@ export function writeSummaryMapSvg(
   const resolvedInput = path.resolve(inputPath);
   const resolvedOutput = path.resolve(outputPath);
   const raw = fs.readFileSync(resolvedInput, 'utf8').replace(/^\uFEFF/, '');
-  const data = JSON.parse(raw) as SummaryMapData;
-  const svg = renderSummaryMapSvg(data);
+  const svg = renderValidatedMap(validateSummaryMapInput(JSON.parse(raw)));
   fs.mkdirSync(path.dirname(resolvedOutput), { recursive: true });
   fs.writeFileSync(resolvedOutput, svg, 'utf8');
   return {
