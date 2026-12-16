@@ -23,6 +23,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDirectPath, resolveWorkspacePaths } from '../util/paths.ts';
 import { parseYaml, pyStrip } from '../util/yaml.ts';
 // reference/ 的清单与版本号放在 lib/data/reference.ts：写入端要用同一套规则算版本号（并发栅栏），
 // 两边各写一份就会出现「明明没人动过却报冲突」。这里只把结果挂进 payload。
@@ -47,7 +48,7 @@ import { toTier } from '../core/rules.ts';
 import { normalizeMisconceptions, misconceptionIssues as misconceptionIssuesOf } from '../core/misconceptions.ts';
 import type { Misconception } from '../core/misconceptions.ts';
 // 作答数据（attempts/<NNNN>-<节点id>.json）与课件一一对应，绝不写回题库（ADR-0007）
-import { readAttempts, attemptsVersion } from './attempts.ts';
+import { readAttempts, attemptsVersion, findLessonFile } from './attempts.ts';
 
 /* ── 形状 ──────────────────────────────────────────────────────────────────
    这一份 JSON 是与阅读端（lib/client.js）之间的契约：字段名、层级、空值口径都按它走。
@@ -308,25 +309,8 @@ function collectFileNames(root: string, depth = 0): string[] {
 }
 
 /* ── 课件与锚点 ────────────────────────────────────────────────────────── */
-
-/**
- * 课件文件名是 <序号>-<节点id>.md，节点 id 里带点，按后缀匹配最稳。
- * 同前缀有多个时取排序后第一个，与参考实现一致。
- */
-function findLesson(lessonsDir: string, nodeId: string): string | null {
-  for (const name of listNames(lessonsDir, { suffix: '.md' })) {
-    if (name.slice(0, -3).endsWith('-' + nodeId)) return name;
-  }
-  return null;
-}
-
-function lessonNumber(fileName: string | null): string {
-  if (!fileName) return '';
-  const match = /^(\d+)/.exec(fileName.slice(0, -3));
-  return match ? match[1] : '';
-}
-
-/* 锚点的解析与对账**不在这里**——去 lib/core/anchors.ts（只有一份实现）。 */
+/* 课件精确匹配（<序号>-<节点id>.md）唯一实现在 lib/data/attempts.ts 的 findLessonFile；
+   锚点的解析与对账在 lib/core/anchors.ts（只有一份实现）。 */
 
 /* ── 附件类文件的解析 ──────────────────────────────────────────────────── */
 
@@ -465,12 +449,15 @@ function buildSubject(subjectDir: string, dirName: string, workspace: string): S
   const subject = readYaml(path.join(subjectDir, 'subject.yaml'));
   const curriculum = readYaml(path.join(subjectDir, 'curriculum.yaml'));
   const progress = readYaml(path.join(subjectDir, 'progress.yaml'));
-  const slug = subject.slug || dirName;
-
   const nodesIn: any[] = curriculum.nodes || [];
   if (!Array.isArray(nodesIn)) {
     throw new Error(`curriculum.yaml 的 nodes 不是列表：${path.join(subjectDir, 'curriculum.yaml')}`);
   }
+  const rawSlug = subject.slug;
+  if (nodesIn.length > 0 && (typeof rawSlug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(rawSlug) || rawSlug !== dirName)) {
+    throw new Error('subject.yaml 的 slug 必须符合科目格式且等于目录名：' + dirName);
+  }
+  const slug = typeof rawSlug === 'string' && rawSlug.trim() ? rawSlug.trim() : dirName;
   const edgesIn: any[] = curriculum.edges || [];
   /* 大纲里的 edges 不再进载荷（#153：阅读端不画连线了，`subject.edges` 没有消费方）。
      但「坏数据当场抛错、不静默降级」这条读盘纪律留着：形状不对的 edges 仍然在这里炸，
@@ -487,8 +474,9 @@ function buildSubject(subjectDir: string, dirName: string, workspace: string): S
   const nodes: SubjectNode[] = [];
   for (const node of nodesIn) {
     const nodeId = node.id;
-    const lessonFile = findLesson(lessonsDir, String(nodeId));
-    const number = lessonNumber(lessonFile);
+    const foundLesson = findLessonFile(lessonsDir, String(nodeId));
+    const lessonFile = foundLesson?.file ?? null;
+    const number = foundLesson?.number ?? '';
     const lessonMarkdown = lessonFile === null
       ? ''
       : readTextIfPresent(path.join(lessonsDir, lessonFile)) ?? '';
@@ -636,16 +624,19 @@ export function buildLibrary(
     throw new Error('buildLibrary 需要 workspace：学习工作区目录的路径（其中应含 .learning/subjects/）');
   }
   const base = options.root ? path.resolve(options.root) : process.cwd();
-  const workspace = path.resolve(base, workspaceOption);
-  const learningDir = path.join(workspace, '.learning');
-  const subjectsDir = path.join(learningDir, 'subjects');
+  const nominalWorkspace = path.resolve(base, workspaceOption);
+  const resolved = resolveWorkspacePaths(nominalWorkspace);
+  if (!resolved) {
+    throw new Error(`找不到学习工作区：.learning 或 subjects 含符号链接或非法路径（workspace=${nominalWorkspace}）`);
+  }
+  const { root: workspace, learningDir, subjectsDir } = resolved;
 
   if (!isDirectory(subjectsDir)) {
     throw new Error(`找不到学习工作区：${subjectsDir} 不是目录（workspace=${workspace}）`);
   }
 
   const subjectDirs = fs.readdirSync(subjectsDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() && isDirectPath(workspace, path.join(subjectsDir, entry.name)))
     .map((entry) => entry.name)
     .sort(cmpCodePoints);
 
@@ -671,7 +662,7 @@ export function buildLibrary(
      把「还没有科目」说成了「读不出来」，而阅读端本来就有一条 `subjects.length === 0`
      的空态分支（`lib/client.js` 的主页壳）能照实说这句话；原生工具那一侧同一条判据
      也早就写着「有目录但没有可用科目（建课建到一半）也算『还没有科目』，照实说而不是崩」
-     （`lib/tools/context.ts` 现在把这句话自己说出来了）。真正该报「读不到工作区」的只剩
+     （调用方会给出明确提示）。真正该报「读不到工作区」的只剩
      上面那条：`.learning/subjects/` 这个目录根本不在。 */
 
   // 注意：这里与参考实现一样取**字典序**最大再截前 10 位，不是按时间先后比大小。

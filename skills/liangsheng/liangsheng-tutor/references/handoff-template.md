@@ -6,7 +6,7 @@
 
 - **唯一写入位置**：`<subject_path>/handoffs/`（目录不存在时创建；严禁写入 `handoffs/archive/` 或正式档案）。
 - **通关终稿**：`<NNNN>-<node_id>-<part>-handoff.md`（`status: completed`）。
-- **中途离机断点**：`<NNNN>-<node_id>-<part>-checkpoint.md`（`status: checkpoint`）。若同切片第 2 次离机，改为 `<NNNN>-<node_id>-<part>-r2-checkpoint.md`（或附加时间戳），或先读旧断点将未入账错因与证据完整合并后再落盘，**严禁静默覆盖丢失前段证据**。
+- **中途离机断点**：`<NNNN>-<node_id>-<part>-checkpoint.md`（`status: checkpoint`）。若同切片第 2 次离机，改为 `<NNNN>-<node_id>-<part>-r2-checkpoint.md`，或将时间戳置于 `-checkpoint.md` **之前**（如 `<NNNN>-<node_id>-<part>-20261216-checkpoint.md`，**严禁写成 `-checkpoint-20261216.md`**，否则 `handoff-check` 按 `/-checkpoint\.md$/i` 校验命名时会触发校验阻断），或先读旧断点将未入账错因与证据完整合并后再落盘，**严禁静默覆盖丢失前段证据**。
 - **同日实验待延迟复验**：`<NNNN>-<node_id>-<part>-handoff.md`，frontmatter 设 `status: needs_delayed_recheck`（供跨日后复验，总控不会提前归档或置位）。
 - **断点结转与批次一致**：从 `*-checkpoint.md` 续学完成写终稿时，必须把前序断点里的错因、实操输出与验证记录完整结转进终稿正文；`handoff_batch`、`part`、`total_parts` 必须与派单卡逐字一致。
 
@@ -21,7 +21,7 @@ subject_path: "<subject_path>"
 lesson_number: "<NNNN>"
 node_id: "<node_id>"
 kind: "<概念 | 实操 | 实验>"
-part: "<full | p1 | p2>"
+part: "full"
 total_parts: ["full"]
 handoff_batch: "batch-1"
 dispatch_id: "dispatch-<NNNN>-<node_id>-<part>"
@@ -29,6 +29,8 @@ dispatch_file: "handoffs/dispatch-<NNNN>-<node_id>-<part>.md"
 pretest_done: true
 required_prerequisites: []
 verified_prerequisites: []
+mistakes: []
+evidence: []
 visual_metaphors: []
 persona: "<当前绑定讲师名 | 默认私教>"
 persona_file: ".learning/personas/<讲师名>.md"
@@ -69,6 +71,17 @@ slice_coverage: "<本窗覆盖的讲义行段与核心概念范围>"
 - <建议下一切片或下一课优先抽测的薄弱点、节奏建议或本地工具链提醒>
 ```
 
+上面的单片示例使用 `full`。多切片时，替换上述三个字段，首片示例如下。
+
+```yaml
+part: "p1"
+total_parts: ["p1", "p2"]
+handoff_batch: "batch-1"
+```
+
+末片仅将 `part` 改为 `"p2"`，文件名与 `dispatch_id` 也要对应本片。派单、断点和终稿必须使用同一 `handoff_batch` 与相同顺序的 `total_parts`。示例批次号应替换为本轮唯一值。
+
+实验课的派单列全前置，交接时 `verified_prerequisites` 必须是结构化对象列表，禁止只填 ID。每项写明 `id`、授课日期 `lesson_date`、复验日期 `verified_at` 与独立作答或运行证据 `evidence`。只有真实通过才写 `passed: true`，同日验证须跨日复验。
 ## 3. 关键字段填写说明
 
 1. **`verified_prerequisites` 与 `required_prerequisites`（`kind: 实验` 必填）**：
@@ -87,4 +100,5 @@ slice_coverage: "<本窗覆盖的讲义行段与核心概念范围>"
    - 若某前置核验失败（`passed: false`），总控核验时会收到 `downgrades` 提示并将该已学完前置回退为 `学习中`。
 2. **`visual_metaphors`（可选）**：仅记录本窗真正帮助学生建立直觉的核心映射（最多 3–5 条，含失效边界），不强制填；学生反馈无效的比喻直接删除，不再向后透传。
 3. **时间戳与冷启动**：`updated_at` 统一用 RFC 3339 格式（对齐 `progress.schema.json`），`session_date` 与错题 `at` 用 `YYYY-MM-DD`；无 `personas/` 配置时 `persona: "默认私教"`、`persona_file: ""`。
-4. **单节点自动置位（可选）**：仅当总控明确使用 `handoff-apply` 同步更新 `progress.yaml` 时，由总控或交接稿在核验后设置 `update_progress: true` 与 `evidence_kind`（独立证据类型）；讲师默认保持常规交接字段，由总控核验并落账。
+4. **断点结构化摘要键（`mistakes` / `evidence`）**：当 `status: checkpoint` 时，`handoff-check` 会直接读取 frontmatter 中的 `mistakes`（字符串数组，记录尚未入账的错因摘要，无则 `[]`）与 `evidence`（字符串数组，记录本段已完成验证的作答或命令证据摘要，无则 `[]`）并汇入 JSON 输出的 `checkpoints[]`；完整原题、错步与输出仍写在正文第 2、3 节。终稿（`status: completed`）可保留 `[]` 或填写本片要点摘要。
+5. **单节点自动置位（可选）**：仅当总控明确使用 `handoff-apply` 同步更新 `progress.yaml` 时，由总控或交接稿在核验后设置 `update_progress: true` 与 `evidence_kind`（独立证据类型）；讲师默认保持常规交接字段，由总控核验并落账。

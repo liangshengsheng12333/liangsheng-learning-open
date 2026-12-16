@@ -1,9 +1,10 @@
 import test from 'node:test';
+import { capture } from './capture.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { deflateSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { addChangelog, bumpVersion, mergedPullRequests, notesFromChangelog, parseNpmPackOutput, registryVersion,
   releaseNotes, releasePlan, validatePack, verifyPublished, verifyPublishOrder, publishWaitSeconds,
@@ -12,24 +13,40 @@ import { addChangelog, bumpVersion, mergedPullRequests, notesFromChangelog, pars
 
 const repository = 'Miaotofu01/Study-Mate';
 const name = '@yunmiao/studymate';
+// 确定性的裸仓库夹具，只在本次临时目录中生成 Git 对象。真实 Git 负责读取和比较，
+// 不依赖用户的签名、钩子、索引、默认哈希算法或写命令。
 function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'studymate-release-test-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const git = (...args) => {
-    const result = spawnSync('git', ['-c', 'user.name=Release test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
-    return result.stdout.trim();
-  };
-  git('init', '-b', 'main');
-  writeFileSync(join(cwd, 'package.json'), JSON.stringify({ name, version: '0.1.1' }));
-  git('add', 'package.json');
-  git('commit', '-m', '最初版本');
-  return { cwd, git, commit(file, message) {
-    writeFileSync(join(cwd, file), message);
-    git('add', file);
-    git('commit', '-m', message);
-    return git('rev-parse', 'HEAD');
-  } };
+  mkdirSync(join(cwd, 'refs/tags'), { recursive: true });
+  const identity = 'Release test <test@example.invalid> 1700000000 +0000';
+  const files = new Map();
+  let head;
+  function object(type, bytes) {
+    const data = Buffer.concat([Buffer.from(type + ' ' + Buffer.byteLength(bytes) + '\0'), Buffer.from(bytes)]);
+    const sha = createHash('sha1').update(data).digest('hex');
+    const dir = join(cwd, 'objects', sha.slice(0, 2));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, sha.slice(2)), deflateSync(data));
+    return sha;
+  }
+  function commit(file, message, contents = message) {
+    files.set(file, object('blob', contents));
+    const tree = object('tree', Buffer.concat([...files.keys()].sort().flatMap(key => [
+      Buffer.from('100644 ' + key + '\0'), Buffer.from(files.get(key), 'hex'),
+    ])));
+    const parent = head ? 'parent ' + head + '\n' : '';
+    head = object('commit', 'tree ' + tree + '\n' + parent + 'author ' + identity + '\ncommitter ' + identity + '\n\n' + message + '\n');
+    writeFileSync(join(cwd, 'HEAD'), head + '\n');
+    return head;
+  }
+  function tag(label, metadata) {
+    const ref = metadata ? object('tag', 'object ' + head + '\ntype commit\ntag ' + label + '\ntagger ' + identity
+      + '\n\nStudyMate release metadata\n' + JSON.stringify(metadata) + '\n') : head;
+    writeFileSync(join(cwd, 'refs/tags', label), ref + '\n');
+  }
+  commit('package.json', '最初版本', JSON.stringify({ name, version: '0.1.1' }));
+  return { cwd, commit, tag, get head() { return head; } };
 }
 
 test('stable patch/minor/major increments and rejects non-release inputs', () => {
@@ -59,11 +76,11 @@ test('ordinary Chinese commits, full bodies and merged PRs survive changelog gen
 
 test('first release includes history; v0.1 legacy tag bounds later release history', t => {
   const repo = fixture(t);
-  const initial = repo.git('rev-parse', 'HEAD');
+  const initial = repo.head;
   assert.equal(releasePlan(repo.cwd, initial, 'patch').commits.length, 1);
-  repo.git('tag', 'v0.1');
+  repo.tag('v0.1');
   const source = repo.commit('feature.txt', '完善中文功能\n\n保留普通提交的多行说明');
-  repo.git('tag', 'not-a-release');
+  repo.tag('not-a-release');
   const plan = releasePlan(repo.cwd, source, 'patch');
   assert.equal(plan.version, '0.1.2');
   assert.equal(plan.baseTag, 'v0.1');
@@ -74,28 +91,25 @@ test('first release includes history; v0.1 legacy tag bounds later release histo
 
 test('re-running the same source resumes only a matching annotated release tag', t => {
   const repo = fixture(t);
-  repo.git('tag', 'v0.1');
+  repo.tag('v0.1');
   const source = repo.commit('change.txt', '兼容新版');
   const plan = releasePlan(repo.cwd, source, 'patch');
-  writeFileSync(join(repo.cwd, 'package.json'), JSON.stringify({ name, version: plan.version }));
-  repo.git('add', 'package.json');
-  repo.git('commit', '-m', 'chore(release): v0.1.2');
+  repo.commit('package.json', 'chore(release): v0.1.2', JSON.stringify({ name, version: plan.version }));
   const { commits, retry, ...metadata } = plan;
-  repo.git('tag', '-a', plan.tag, '-m', `StudyMate release metadata\n${JSON.stringify(metadata)}`);
+  repo.tag(plan.tag, metadata);
   const resumed = releasePlan(repo.cwd, source, 'patch');
   assert.equal(resumed.retry, true);
-  assert.equal(resumed.commit, repo.git('rev-parse', 'HEAD'));
-  repo.git('tag', '-d', plan.tag);
-  repo.git('tag', plan.tag);
+  assert.equal(resumed.commit, repo.head);
+  repo.tag(plan.tag);
   assert.throws(() => releasePlan(repo.cwd, source, 'patch'), /not created by this workflow/);
 });
 
 test('a tagged release cannot smuggle untested source changes into a retry', t => {
   const repo = fixture(t);
-  const source = repo.git('rev-parse', 'HEAD');
+  const source = repo.head;
   const plan = releasePlan(repo.cwd, source, 'patch');
   repo.commit('unexpected.mjs', 'untested source');
-  repo.git('tag', '-a', plan.tag, '-m', `StudyMate release metadata\n${JSON.stringify(plan)}`);
+  repo.tag(plan.tag, plan);
   assert.throws(() => releasePlan(repo.cwd, source, 'patch'), /outside release metadata/);
 });
 
@@ -162,15 +176,60 @@ test('npm publication waiting tolerates delayed registry visibility and reports 
   assert.throws(() => publishWaitSeconds(), /RELEASE_NPM_WAIT_SECONDS/);
 });
 
-const tarballFiles = ['package.json', 'README.md', 'cordis.patch.yml', 'bin/dsh-plugin.ts', 'bin/studymate.mjs', 'bin/shared/skill-compat.mjs',
-  'bin/openai/openai-plugin.mjs', 'bin/openai/openai-skill-compat.mjs', 'bin/openai/openai-interaction.mjs', 'bin/openai/openai-skill-ui.mjs',
-  'skills/platforms/openai/scripts/interaction_state.mjs', 'skills/platforms/openai/skills/learning-system/references/codex-interaction.md',
-  'skills/platforms/openai/.codex-plugin/plugin.json', 'docs/使用/Codex与ChatGPT.md',
-  'skills/dsh/learning/agent.cordis.yml', 'skills/dsh/qa/agent.cordis.yml', 'lib/data/preset.ts', 'skills/roles/learning-system/SKILL.md',
-  'skills/platforms/antigravity/plugin.json', 'skills/platforms/antigravity/rules/AGENTS.md',
-  'skills/liangsheng/liangsheng-learning/SKILL.md', 'skills/liangsheng/liangsheng-tutor/SKILL.md',
-  'schemas/subject.json', 'templates/records/MEMORY.yaml', 'templates/lab/0000-示例/check.sh',
-  'templates/lab/干净态.sh', 'templates/lab/作答态.sh', 'templates/lab/自检.sh', 'docs/使用/使用说明.md'];
+const tarballFiles = [
+  'package.json',
+  'README.md',
+  'bin/studymate.mjs',
+  'bin/antigravity/antigravity-plugin.mjs',
+  'bin/antigravity/antigravity-skill-compat.mjs',
+  'bin/antigravity/antigravity-interaction.mjs',
+  'bin/shared/docs-payload.mjs',
+  'bin/shared/typescript-runtime.mjs',
+  'bin/shared/zip.mjs',
+  'lib/client.js',
+  'lib/export/cli.ts',
+  'lib/export/svg-sanitize.ts',
+  'lib/export/summary-map.ts',
+  'lib/export/run.ts',
+  'lib/export/plan.ts',
+  'lib/export/page.ts',
+  'lib/export/react.ts',
+  'lib/data/handoff.ts',
+  'lib/data/library.ts',
+  'lib/data/workspace.ts',
+  'lib/data/attempts.ts',
+  'lib/data/reference.ts',
+  'lib/data/route-envelope.ts',
+  'lib/core/schema.ts',
+  'lib/core/rules.ts',
+  'lib/core/anchors.ts',
+  'lib/core/fence.ts',
+  'lib/core/format.ts',
+  'lib/core/memory.ts',
+  'lib/core/questions.ts',
+  'lib/core/misconceptions.ts',
+  'lib/core/jsonpos.ts',
+  'lib/util/fs-remove.mjs',
+  'lib/util/paths.ts',
+  'lib/util/yaml.ts',
+  'lib/util/math.ts',
+  'lib/katex/katex.min.js',
+  'lib/katex/katex.min.css',
+  'skills/roles/learning-system/SKILL.md',
+  'skills/platforms/antigravity/plugin.json',
+  'skills/platforms/antigravity/rules/AGENTS.md',
+  'skills/liangsheng/liangsheng-learning/SKILL.md',
+  'skills/liangsheng/liangsheng-tutor/SKILL.md',
+  'schemas/subject.json',
+  'schemas/progress.schema.json',
+  'schemas/summary-map.schema.json',
+  'templates/records/MEMORY.yaml',
+  'templates/lab/0000-示例/check.sh',
+  'templates/lab/干净态.sh',
+  'templates/lab/作答态.sh',
+  'templates/lab/自检.sh',
+  'docs/使用/使用说明.md',
+];
 const tarballPack = () => ({ name, version: '0.1.2', files: tarballFiles.map(path => ({ path })) });
 
 // package.json 的 files 是「打包清单」，validatePack 的白名单是「发放清单」——两张表分开维护，
@@ -192,14 +251,17 @@ test('every package.json files pattern passes the tarball allowlist', () => {
 test('tarball inspection rejects personal workspace, credentials and incomplete payloads', () => {
   const pack = tarballPack();
   validatePack(pack);
-  for (const path of ['workspace/我的科目/private.md', '.npmrc', 'templates/.env', 'scripts/release/release.mjs', '迁移前的 Python 渲染脚本']) {
+  for (const path of ['workspace/我的科目/private.md', '.npmrc', 'templates/.env', 'scripts/release/release.mjs', '迁移前的 Python 渲染脚本',
+    'bin/openai/legacy.mjs', 'bin/dsh-plugin.mjs', 'lib/lab/index.ts', 'skills/dsh/learning/SKILL.md',
+    'templates/cordis.patch.yml', 'lib/render_summary_map.py']) {
     assert.throws(() => validatePack({ ...pack, files: [...pack.files, { path }] }), /Unexpected or private/);
   }
   assert.throws(() => validatePack({ ...pack, files: pack.files.filter(file => !file.path.startsWith('schemas/')) }), /missing schemas/);
   // #197：lab 骨架的代表文件丢了要被认出来（前缀检查抓不住「templates/ 里还有别的文件」）
   assert.throws(() => validatePack({ ...pack, files: pack.files.filter(file => file.path !== 'templates/lab/0000-示例/check.sh') }),
     error => error.message === 'npm tarball is missing templates/lab/0000-示例/check.sh.');
-  for (const required of ['cordis.patch.yml', 'bin/dsh-plugin.ts']) {
+  for (const required of ['bin/studymate.mjs', 'bin/antigravity/antigravity-plugin.mjs', 'lib/util/fs-remove.mjs',
+    'lib/export/cli.ts', 'lib/export/svg-sanitize.ts', 'lib/export/summary-map.ts', 'lib/data/handoff.ts', 'lib/core/schema.ts']) {
     assert.throws(() => validatePack({ ...pack, files: pack.files.filter(file => file.path !== required) }),
       error => error.message === `npm tarball is missing ${required}.`);
   }
@@ -217,7 +279,7 @@ test('parseNpmPackOutput supports both npm array and npm 12+ keyed-object JSON f
 
 test('release CLI refuses local runs before touching repository or contacting registries', () => {
   const before = readFileSync(new URL('../../package.json', import.meta.url));
-  const result = spawnSync(process.execPath, ['scripts/release/release.mjs', 'prepare'], {
+  const result = capture(process.execPath, ['scripts/release/release.mjs', 'prepare'], {
     encoding: 'utf8', env: { ...process.env, GITHUB_ACTIONS: 'false' },
   });
   assert.equal(result.status, 1);
@@ -227,7 +289,7 @@ test('release CLI refuses local runs before touching repository or contacting re
 
 function assetFixture() {
   const bytes = Buffer.from('PK\x03\x04test plugin contents');
-  const local = { name: 'studymate-openai.zip', bytes, size: bytes.length,
+  const local = { name: 'studymate-antigravity.zip', bytes, size: bytes.length,
     digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` };
   const release = { id: 12, tag_name: 'v0.2.0', draft: false, prerelease: false,
     upload_url: `https://uploads.github.com/repos/${repository}/releases/12/assets{?name,label}` };
@@ -239,25 +301,26 @@ test('plugin release build checks the prepared version and produces a SHA256 art
   const bytes = Buffer.from('PK\x03\x04mock archive');
   const build = version => (executable, args) => {
     assert.equal(executable, process.execPath);
-    assert.deepEqual(args.slice(0, 3), ['bin/studymate.mjs', 'build-plugin', '--output']);
+    assert.deepEqual(args.slice(0, 3), ['bin/studymate.mjs', 'build-antigravity', '--output']);
     const directory = args[3];
     t.after(() => rmSync(directory, { recursive: true, force: true }));
-    mkdirSync(join(directory, 'studymate', '.codex-plugin'), { recursive: true });
-    writeFileSync(join(directory, 'studymate', '.codex-plugin', 'plugin.json'), JSON.stringify({ version }));
-    writeFileSync(join(directory, 'studymate-openai.zip'), bytes);
+    mkdirSync(join(directory, 'studymate'), { recursive: true });
+    writeFileSync(join(directory, 'studymate', 'plugin.json'), JSON.stringify({ version }));
+    writeFileSync(join(directory, 'studymate-antigravity.zip'), bytes);
   };
   const artifact = buildReleasePlugin('0.2.0', build('0.2.0'));
-  assert.equal(artifact.name, 'studymate-openai.zip');
+  assert.equal(artifact.name, 'studymate-antigravity.zip');
   assert.deepEqual(artifact.bytes, bytes);
   assert.equal(artifact.digest, `sha256:${createHash('sha256').update(bytes).digest('hex')}`);
   assert.throws(() => buildReleasePlugin('0.2.0', build('0.1.5')), /version differs/);
 });
 
-test('release notes give both exact-version DSH installation and the OpenAI ZIP', () => {
+test('release notes give Antigravity installation and exact-version ZIP', () => {
   const body = withInstallationNotes('手工保留的版本说明', '0.2.0');
-  assert.match(body, /npx -y @yunmiao\/studymate@0\.2\.0 install/);
-  assert.match(body, /Codex \/ ChatGPT Work/);
-  assert.match(body, /releases\/download\/v0\.2\.0\/studymate-openai\.zip/);
+  assert.match(body, /build-antigravity --install/);
+  assert.match(body, /Google Antigravity/);
+  assert.match(body, /releases\/download\/v0\.2\.0\/studymate-antigravity\.zip/);
+  assert.match(body, /npx -y @yunmiao\/studymate@0\.2\.0 export/);
   assert.equal(withInstallationNotes(body, '0.2.0'), body);
   assert.ok(withInstallationNotes(body, '0.3.0').startsWith('手工保留的版本说明'));
   assert.doesNotMatch(withInstallationNotes(body, '0.3.0'), /studymate@0\.2\.0/);
@@ -302,7 +365,7 @@ test('new release assets upload ZIP bytes with the API media type and verified d
     },
     transfer: async (url, options) => {
       uploads += 1;
-      assert.equal(url, `https://uploads.github.com/repos/${repository}/releases/12/assets?name=studymate-openai.zip`);
+      assert.equal(url, `https://uploads.github.com/repos/${repository}/releases/12/assets?name=studymate-antigravity.zip`);
       assert.equal(options.method, 'POST');
       assert.equal(options.headers['Content-Type'], 'application/zip');
       assert.equal(options.headers['Content-Length'], String(local.size));

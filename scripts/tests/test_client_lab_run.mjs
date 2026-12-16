@@ -3,11 +3,11 @@
    ticket #77 的验收里那句「界面只显示事实与学生自评」的机器证据。三件事：
 
      1. **有 `跑` 的结果时，界面渲染出命令与退出码**（还有两条流、截断说明、结局）。
-     2. **没有结果时不显示判决词**——没有 `跑` 的交付物题只该有一个「跑一次」的按钮；
+     2. **没有结果时不显示判决词**——离线仅展示实验指引与已有记录；
         整棵渲染树里不许出现「通过 / 不通过 / 正确 / 错误 / 对了 / 错了」这类字样。
         （客观题那边的「对了 / 不对」是**页内即时判**那一轨的固有措辞，走题型的另一分支；
         这条套件只钉交付物题这一支。）
-     3. **入口只有一个、且是学生按的**：渲染里恰好一颗 `data-proto="lab-run-button"` 的按钮，
+     3. **提供代跑回调时入口只有一个、且是学生按的**：渲染里恰好一颗 `data-proto="lab-run-button"` 的按钮，
         文案是「跑一次」；点了才发请求（onClick 调 onLabRun，而不是渲染时自己跑）。
 
    渲染函数在 `lib/client.js` 的工厂闭包里，靠 `client_harness.mjs` 的 React 桩调起来
@@ -19,9 +19,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { clientInternals, findByProp, renderWithState } from './fixtures/client_harness.mjs';
+import { clientInternals, loadClient, findByProp, renderWithState } from './fixtures/client_harness.mjs';
 
-const { LabRun, labFactsOf, LAB_ENDPOINT, Question } = clientInternals();
+const { LabRun, labFactsOf, labOutcomePatch, LAB_ENDPOINT, canRunLab, canWriteAttempts, Question } = clientInternals();
 
 /**
  * 判决词：**界面自己的话**里一个都不许有（规格 §7.3：三轨里没有一轨叫 agent）。
@@ -198,6 +198,53 @@ test('#77 交付物题：点一下才调 onLabRun（参数是题 id）；跑着�
   assert.equal(clicked.length, 1, '禁用状态下再点也不该再发一次');
 });
 
+/* ── 四、#8 回归：applyLabOutcome / labOutcomePatch 错误信封反馈 ── */
+
+test('#8 代跑错误响应（400/404/500、标准信封与旧信封）：置 failed 并展示可读提示，绝不静默空白', () => {
+  // 1) 在线标准信封 400
+  const badReq = labOutcomePatch({ ok: false, error: { code: 'body-invalid', message: '缺少 question 字段' } }, 400);
+  assert.equal(badReq.shouldReload, false);
+  assert.equal(badReq.patch.state, 'failed');
+  assert.equal(badReq.patch.note, '缺少 question 字段');
+  const badReqText = render(LabRun, { item: deliverable, questionId: 'x#0', onLabRun: () => {}, lab: badReq.patch });
+  assert.ok(badReqText.includes('缺少 question 字段'), `400 提示必须渲染出来：${badReqText}`);
+
+  // 2) 标准 404 与旧信封只验证错误分支，离线端本身不发代跑请求。
+  for (const body of [
+    { ok: false, error: { code: 'not-found', message: '未找到实验' } },
+    { error: 'not-found', message: '未找到实验' },
+  ]) {
+    const missing = labOutcomePatch(body, 404);
+    assert.equal(missing.patch.state, 'failed');
+    assert.equal(missing.patch.note, '未找到实验');
+    const text = render(LabRun, { item: deliverable, questionId: 'x#0', onLabRun: () => {}, lab: missing.patch });
+    assert.ok(text.includes('未找到实验'), text);
+  }
+
+  // 3) 500 空对象或无 JSON 体：回退到 HTTP 状态码提示
+  const err500 = labOutcomePatch({}, 500);
+  assert.equal(err500.patch.state, 'failed');
+  assert.equal(err500.patch.note, 'HTTP 500');
+  const err500Text = render(LabRun, { item: deliverable, questionId: 'x#0', onLabRun: () => {}, lab: err500.patch });
+  assert.ok(err500Text.includes('HTTP 500'), `500 兜底提示必须渲染出来：${err500Text}`);
+
+  const nullBody = labOutcomePatch(null, 502);
+  assert.equal(nullBody.patch.state, 'failed');
+  assert.ok(nullBody.patch.note.includes('HTTP 502'));
+
+  // 4) 仅当 body['拒'] 存在时才置 refused
+  const refused = labOutcomePatch({ 拒: { 为什么: 'cwd 越界', 下一步: '改相对路径' } }, 200);
+  assert.equal(refused.patch.state, 'refused');
+  assert.equal(refused.patch.result['为什么'], 'cwd 越界');
+  assert.equal(refused.patch.note, '');
+
+  // 5) 跑完了：置 done 且 shouldReload = true
+  const done = labOutcomePatch({ 状态: '跑完了', 跑: runFacts, 任务: { id: 'lab-9' }, 说明: '已落盘' }, 200);
+  assert.equal(done.shouldReload, true);
+  assert.equal(done.patch.state, 'done');
+  assert.equal(done.patch.taskId, 'lab-9');
+});
+
 test('#77 交付物题：跑着的时候把进度行与任务 id 摊出来（可查），并说清怎么停', () => {
   const text = render(LabRun, {
     item: deliverable, questionId: 'x#0', onLabRun: () => {},
@@ -246,4 +293,47 @@ test('#77 Question：交付物题展开后能看到代跑入口；客观题那�
   }), [true]);
   assert.equal(objectiveText.includes('跑一次'), false, '客观题不该出现代跑入口');
   assert.equal(objectiveText.includes('在 lab 目录里跑'), false);
+});
+
+test('无代跑能力或离线时保留上次实验事实，隐藏运行按钮和任务进度', () => {
+  for (const offline of [false, true]) {
+    loadClient().plugin.apply({ offline, slots: { inject() {}, register() {} } });
+    const input = {
+      item: deliverable, previousLab: runFacts, questionId: 'x#0',
+      lab: { state: 'running', taskId: 'stale-task' }, onLabRun: offline ? () => assert.fail() : undefined,
+    };
+    const tree = LabRun(input);
+    assert.equal(findByProp(tree, 'data-proto', 'lab-run-button').length, 0);
+    const text = render(LabRun, input);
+    assert.match(text, /只读.*Antigravity/);
+    assert.match(text, /退出码：1/);
+    assert.doesNotMatch(text, /跑一次|stale-task|正在跑/);
+  }
+});
+
+test('无明确授权、只支持运行但不能查任务、离线导出均不得调用代跑和任务接口', () => {
+  for (const [offline, capabilities, runnable, writable] of [
+    [false, undefined, false, false],
+    [false, { labRun: true }, false, false],
+    [false, { labRun: true, tasks: true }, true, false],
+    [false, { attempts: true }, false, true],
+    [true, { labRun: true, tasks: true, attempts: true }, false, false],
+  ]) {
+    loadClient().plugin.apply({ offline, capabilities, slots: { inject() {}, register() {} } });
+    assert.equal(canRunLab(), runnable);
+    assert.equal(canWriteAttempts(), writable);
+  }
+});
+
+test('切回题目时本页作答仍能判分，不显示写入成功或代跑承诺', () => {
+  const base = props(null);
+  base.onLabRun = null;
+  base.attempts.set(base.stateKey, { localOnly: true, chosen: 0, correct: true, pending: 0 });
+  const text = render(Question, { ...base, item: { kind: '客观题', q: '选择', opts: ['甲', '乙'], ans: 0, why: '选甲的理由' } });
+  assert.match(text, /选甲的理由/);
+  assert.match(text, /仅本页判分/);
+  assert.doesNotMatch(text, /已记进作答数据|正在写进/);
+  const deliverableText = render(Question, base, [true]);
+  assert.match(deliverableText, /只读.*Antigravity/);
+  assert.doesNotMatch(deliverableText, /Host 半|跑一次/);
 });

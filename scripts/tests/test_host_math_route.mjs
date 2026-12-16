@@ -25,10 +25,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  KATEX_VERSION, LICENSE_FILE, MATH_CSS, MATH_ENDPOINT, MATH_FONT_DIR, MATH_JS,
-  katexDistDir, mathAssetFile, mathAssetPath, mathAssets,
+  KATEX_VERSION, LICENSE_FILE, MATH_CSS, MATH_FONT_DIR, MATH_JS,
+  katexDistDir, mathAssetFile, mathAssets,
 } from '../../lib/util/math.ts';
-import { registerMathRoute } from '../../lib/routes/math-route.ts';
 
 const DIST = katexDistDir();
 const readDist = (rel) => fs.readFileSync(path.join(DIST, rel));
@@ -117,42 +116,4 @@ test('取址判据：越界、非投送类型、不存在、软链逃逸都取�
     assert.equal(mathAssetFile('escaped.js', dist), null, '软链指到包外时不许投送');
     assert.equal(mathAssetFile('escaped.woff2', dist), null, '换一个后缀也一样');
   }
-});
-
-test('路由：一条文件一条精确路由，全在 /api/studymate/math/ 之内，应答带精确 MIME', async () => {
-  const routes = [];
-  registerMathRoute({
-    inject: (_names, handler) => handler({
-      connection: { fetch: { register: (route) => { routes.push(route); return () => {}; } } },
-      effect: (fn) => fn(),
-    }),
-  });
-  const assets = mathAssets();
-  assert.equal(routes.length, assets.length, '清单里每个文件都要有一条自己的路由');
-  const paths = routes.map((route) => route.path).sort();
-  assert.deepEqual(paths, assets.map((asset) => mathAssetPath(asset.rel)).sort());
-  for (const route of routes) {
-    assert.ok(route.path.startsWith(`${MATH_ENDPOINT}/`), `${route.path} 不在 ${MATH_ENDPOINT} 之内`);
-    assert.deepEqual(route.methods, ['GET']);
-    assert.equal(route.requestBody, 'buffered');
-    const rel = route.path.slice(MATH_ENDPOINT.length + 1);
-    const response = await route.fetch(new Request(`http://127.0.0.1${route.path}`));
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get('content-type'), mathAssets().find((asset) => asset.rel === rel).contentType);
-    assert.equal(response.headers.get('cache-control'), 'no-store');
-    const bytes = Buffer.from(await response.arrayBuffer());
-    assert.equal(bytes.length, fs.statSync(path.join(DIST, rel)).size, `${rel} 投送的字节数不对`);
-    assert.ok(bytes.equals(readDist(rel)), `${rel} 投送的不是盘上那一份`);
-  }
-});
-
-test('挂不上就是「这个功能不可用」：缺 ctx / 缺 connection 都不抛', () => {
-  for (const ctx of [null, undefined, {}, { inject: null }, { inject: () => {} }, { inject: (_n, handler) => handler({}) },
-    { inject: (_n, handler) => handler({ connection: {} }) }]) {
-    assert.doesNotThrow(() => registerMathRoute(ctx));
-  }
-  // 没有 inject 的宿主（headless / 更老的宿主）里一条都不挂，也不该有副作用
-  const registered = [];
-  registerMathRoute({ inject: (_names, handler) => handler({ connection: { fetch: { register: (route) => registered.push(route) } } }) });
-  assert.deepEqual(registered, [], '缺 effect 时不该注册（注册是有主的副作用，卸载时要拆得掉）');
 });

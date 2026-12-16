@@ -18,6 +18,7 @@ import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { adaptAntigravitySkill } from '../../bin/antigravity/antigravity-skill-compat.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const SKILLS_DIR = path.join(ROOT, 'skills', 'roles');
@@ -59,8 +60,8 @@ const RULES = {
     ['progress 初始值', '`nodes: {}`'],
     ['project 只写 current', '`project` 只写 `current`'],
     ['写完过数据层校验工具', '写完调 `studymate_validate_curriculum` 过一遍'],
-    // #130：校验器按「资源清单」报覆盖率与条数——看到就派资料收集，别自己检索、别自己数。
-    ['清单覆盖率/条数的提示：看到就派 resource-scout，别自己数', '**「还有几个节点指不出一处来源」与「条数超过节点数 × 2」**'],
+    // #130：按「资源清单」核对覆盖率与条数，缺口交给资料收集。
+    ['清单覆盖率/条数的提示：核对后派 resource-scout', '**「还有几个节点指不出一处来源」与「条数超过节点数 × 2」**'],
     ['报告要给下一步', '不许只报告就停'],
     ['课件交给学生走阅读端', '从侧边栏切到阅读端'],
     ['盘问画设计树/分轮', 'frontier'],
@@ -118,7 +119,7 @@ const RULES = {
     ['交付报能复算的规模，写盘后用工具核对', '**必须报**能复算的规模'],
     ['staged 交接先过交接门禁再合盘', 'studymate_validate_handoff'],
     ['搬运不转抄（产物只经作者的手）', '**搬运不转抄**'],
-    ['位↔题交给检查，不手工核', '**「位 ↔ 题」交给检查，你别手工核**'],
+    ['位↔题逐项对账', '**「位 ↔ 题」逐项对账**'],
     ['评估作答原文（不许摘要）', '**作答原文（逐字转发，不许摘要'],
     ['上游产出给路径，不转述', '**上游产出给路径，不转述**'],
     ['角色规格按路径交，read 读得到', '明说"先读它、照它执行"'],
@@ -145,7 +146,7 @@ const RULES = {
     ['机械步骤归工具（不跑脚本、不看退出码）', '不跑脚本、不看退出码、不搬运、不比对摘要'],
     ['工具的参数与返回按需读参考文档', '工具的参数表、返回形状与域边界见'],
     ['产物有没有被改动由工具管', '产物有没有被改动由工具管'],
-    ['学习数据读写只有一条路（档案你写、作答阅读端写）', '**档案你写、作答阅读端写**'],
+    ['总控核验归档、不得改原始作答', '**档案由总控维护**，正式学习记录与作答证据经 Antigravity 授课窗交接，由总控核验后归档入账。你不改「练习题库」，也不改学生的作答数据'],
     // #192：收尾时不再给建议等确认——这一轮的做法与事实直接追加进「积累」；
     // 两份记忆也不占「同一科目同时只有一个写入者」的串行位。
     ['收尾直接写进「积累」，不再给建议等确认', '你当场追加进「积累」'],
@@ -217,12 +218,12 @@ const RULES = {
   'record-keeping': [
     ['工作区根取自工作区摘要工具', '**工作区根 `<LEARN_WORKSPACE>` 取自 `studymate_workspace_context` 回报的 `workspace.path`**'],
     ['没有"成品放哪"这一步', '**没有"成品放哪"这一步**'],
-    ['文件一变阅读端自己更新（没有刷新主页）', '**文件一变阅读端自己就更新**'],
+    ['学习文件变更后重新导出', '**学习文件变更后重新导出离线网页**'],
     ['只在工作区下写，绝不写会话目录', '绝不写会话目录'],
     ['写不进去问学生可写位置，不反复提权', '**不要靠反复提权推进**'],
     ['产物交接用科目内的 .stage/，先过门禁再原样搬入', '先调 `studymate_validate_handoff` 过门禁、再原样搬入'],
     ['交付前 .stage/ 为空', '**交付前 `.stage/` 为空**'],
-    ['两条写入路径不重叠', '**两条写入路径，范围不重叠**'],
+    ['离线即时反馈不写盘', '离线阅读端仅提供当前屏幕的即时交互反馈，不直接写磁盘'],
     ['共享记忆四节含「积累」', '我是谁 / 教学偏好 / 学习习惯 / 积累'],
     ['「积累」不进任何注入', '它不进任何注入'],
     // #191：科目记忆——每门课自己的落点（科目目录下那份 `MEMORY.yaml`，只有「积累」一节）。
@@ -252,7 +253,7 @@ const RULES = {
     ['图片库随科目打包（区别于工具链）', '学习产物，随科目整体拷贝或迁移时跟着走'],
     ['图片命名与索引规则指向采图规格', '命名与索引格式见采图规格'],
     ['课件的两份产物与 owner', '「课件内容文件」+「练习题库」'],
-    ['作答数据只有阅读端写、总控只读', '**只有阅读端写**（学生作答时落盘）；**你只读**'],
+    ['原始作答只读，离线不自动保存', '既有原始作答**你只读**，离线页面不会自动保存作答'],
     ['改课件＝改源文件', '**改课件＝改源文件**'],
     ['题库保持纯净，作答不写回', '**题库保持纯净**'],
     ['校验报 file:line 按归属打回', '校验报 `<文件>:<行>` 的按归属打回'],
@@ -374,15 +375,13 @@ const RULES = {
     ['练习段落不是题目位置（不写 empty_reason）', '不是题目位置、不写 `empty_reason`'],
     ['::: practice 层级徽标的合法词汇（练习／上手做）', '写 `练习`／`上手做` 这类中文阶段名'],
     ['实验说明页也交内容格式正文（语法见格式文档）', '说明页也是内容格式正文'],
-    // #196：lab 判分契约（#77 的实现早就在，契约从未落纸）。正文就住在本规范第六节，
-    // 所以条目登记在本表——片段逐字取自那一节；**字段名那一半**由 test_skill_contracts
-    // 拿跑手的 `RUN_FACTS_SCHEMA` 对账，这里不抄第二份字段表。
+    // 本机执行保留实际运行事实，教学判定另由验收环节完成。
     // **不加 reaches**：总控不需要读这份契约（用户已拍板），加载面保持不变。
     ['命令只能来自题库里那道交付物题的「证据」字段', '**命令只有一个来源：题库里那道 `kind: 交付物` 的题的「证据」字段**'],
     ['模型与学生都不能自己编一条命令', '**模型与学生都不能自己编一条命令**'],
     ['判分入口钉死为 check.sh', '任务目录里的判分脚本固定叫 `check.sh`'],
     ['check.sh 不打印判定字样、不自定义退出码语义', '不许自己打印「通过／不通过／成功／失败」这类判定字样，也不许自定义退出码语义'],
-    ['跑手只回事实（结局／退出码／信号／stdout／stderr／字节／截断）', '`结局`（`跑完`／`超时`／`取消`／`起不来`）、`退出码`、`信号`、`stdout`／`stderr` 原文、`字节`、`截断`'],
+    ['本机只记录事实（结局／退出码／信号／stdout／stderr／字节／截断）', '`结局`（`跑完`／`超时`／`取消`／`起不来`）、`退出码`、`信号`、`stdout`／`stderr` 原文、`字节`、`截断`'],
     ['不做通过判定（通过与否不在这一层）', '**通过与否不在这一层**'],
     ['lab 三处布局，任务目录内部允许课程自定义子目录', '**任务目录内部允许课程自定义子目录**'],
     ['干净态与作答态各跑一次 check.sh', '干净态（参考解还在答案目录里、任务留白）'],
@@ -780,7 +779,8 @@ test('阅读端消费速查页与 lab 的约定写在内容格式规范里（片
     ['速查页：课件正文里不写指向它的链接', '课件正文里**不给它写链接**'],
     ['lab：任务目录与说明都只给一块摘要（片段与题目规范逐字同文）', '**它们只以摘要出现**'],
     ['lab：答案目录不列出来（参考解不提前露给学生）', '**不列出来**'],
-    ['lab：学生按交付物题里的「跑一次」跑起来', '交付物题里的**「跑一次」**'],
+    ['lab：按题在任务目录运行', '在本机**任务目录**按交付物题给出的证据要求运行'],
+    ['lab：交接真实输出', '保留真实输出交授课窗核验。离线页面不代跑命令、不写作答数据'],
     ['lab：判分入口的契约只有一句指针', '**只有一个落点**'],
     ['lab：指针指向判分契约的唯一落点', '[`layered-practice`](../../skills/roles/layered-practice/SKILL.md) 第六节'],
   ]) {
@@ -948,32 +948,52 @@ test('合成对话场景文件可用：十二个场景不重名、字段齐全�
   }
 });
 
-/* ── 适配器锚点：`replaceRequired` 的锚点必须还在它声明作用的那几份技能里 ──────
-   宿主适配器把 DSH 措辞改写成宿主措辞时，锚点是「这句话」本身：正文一改，`String.replace`
-   就静默空转（产物里留下 DSH 措辞），`replaceRequired` 则整份导出报错。两类都不该等到构建
-   才发现。每个适配器都声明了自己作用于哪几份 skill，所以判据是**规格驱动**的：锚点必须在
-   它自己声明的那几份源码里命中，而不是在随便哪一份里命中。 */
-const ADAPTER_SCOPE = {
-  'bin/openai/openai-skill-compat.mjs': ['learning-system', 'record-keeping'],
-  'bin/antigravity/antigravity-skill-compat.mjs': ['learning-system', 'record-keeping'],
-};
-
-test('适配器锚点在它声明的 skill 里有家（没有静默空转的 replace）', () => {
-  const drift = [];
-  for (const [adapter, scope] of Object.entries(ADAPTER_SCOPE)) {
-    const text = fs.readFileSync(path.join(ROOT, adapter), 'utf8');
-    const sources = scope.map(name => SKILL_TEXT.get(name) || '');
-    const anchors = [...text.matchAll(/replaceRequired\((?:result|body|\s*\n\s*result|\s*\n\s*body)?\s*,\s*\n?\s*\/((?:[^/\\\n]|\\.)+)\/([gimsuy]*)\s*,/g)]
-      .map(match => ({ label: `/${match[1]}/`, re: new RegExp(match[1], match[2].includes('m') ? 'm' : '') }));
-    anchors.push(...[...text.matchAll(/\.replace\(\s*\n?\s*'((?:[^'\\]|\\.){10,})'/g)]
-      .map(match => ({ label: JSON.stringify(match[1]).slice(0, 48), literal: match[1] })));
-    for (const anchor of anchors) {
-      if (anchor.literal !== undefined && /^\{\{\w+\}\}$/.test(anchor.literal)) continue; // 角色提示模板占位符
-      const hit = sources.some(source => (anchor.re ? anchor.re.test(source) : source.includes(anchor.literal)));
-      if (!hit) drift.push(`${adapter} → ${anchor.label}`);
+// 按函数或分支限定目标，避免另一个角色恰好含有同一句话而掩盖失配。
+test('四个角色的 replaceRequired 锚点全部在各自源码命中', t => {
+  const text = fs.readFileSync(path.join(ROOT, 'bin/antigravity/antigravity-skill-compat.mjs'), 'utf8');
+  const scopes = [
+    ['learning-system', 'function adaptAntigravityController(', 'function adaptAntigravityCoachInput('],
+    ['learning-coach', 'function adaptAntigravityCoachInput(', 'assertToolNotes();'],
+    ['record-keeping', "else if (name === 'record-keeping')", "else if (name === 'learning-coach')"],
+    ['local-qa', "else if (name === 'local-qa')", '// Common replacements across skills'],
+  ];
+  const seen = new Set();
+  for (const [name, start, end] of scopes) {
+    const from = text.indexOf(start);
+    const to = text.indexOf(end, from);
+    assert.ok(from >= 0 && to > from, name);
+    const source = SKILL_TEXT.get(name).replaceAll('\r\n', '\n');
+    const calls = text.slice(from, to).matchAll(/\breplaceRequired\s*\(\s*(?:result|body|adaptedBody|coachBody)\s*,\s*\/((?:[^/\\\n]|\\.)+)\/([dgimsuvy]*)\s*,/g);
+    const before = seen.size;
+    for (const match of calls) {
+      seen.add(from + match.index);
+      assert.match(source, new RegExp(match[1], match[2]), name + ': ' + match[1]);
     }
+    assert.ok(seen.size > before, name);
+    t.diagnostic(name + ': ' + (seen.size - before));
   }
-  assert.deepEqual(drift, [], `适配器锚点失配（正文改了、改写静默空转）：\n${drift.join('\n')}`);
+  const all = [...text.matchAll(/\breplaceRequired\s*\(/g)]
+    .filter(m => !/function\s+$/.test(text.slice(0, m.index))).map(m => m.index);
+  assert.deepEqual([...seen].sort((a, b) => a - b), all, '存在未覆盖或无法解析的 replaceRequired 调用');
+  for (const [, literal] of text.matchAll(/\.replace\(\s*'((?:[^'\\]|\\.){10,})'/g)) {
+    if (/^\{\{\w+\}\}$/.test(literal)) continue;
+    assert.ok(scopes.some(([name]) => SKILL_TEXT.get(name).includes(literal)), literal);
+  }
+});
+
+test('适配后保留补图、实验交付与逐条自查，并明确作答归档边界', () => {
+  const controller = adaptAntigravitySkill(SKILL_TEXT.get('learning-system'), 'learning-system');
+  assert.match(controller, /额外允许站点.*图片库为空不阻塞.*image-scout.*补图/);
+  assert.match(controller, /课件交给学生.*实操课与实验课.*lab\/NNNN-….*步骤/);
+  assert.match(controller, /逐项自查.*还有几个节点指不出一处来源.*条数超过节点数 × 2.*resource-scout/);
+  assert.match(controller, /位 ↔ 题.*逐项自查.*文件与行号/);
+  assert.doesNotMatch(controller, /它还会按|它还会报|别自己数|你别手工核|作答阅读端写/);
+  const record = adaptAntigravitySkill(SKILL_TEXT.get('record-keeping'), 'record-keeping');
+  for (const body of [controller, record]) {
+    assert.match(body, /离线阅读端.*即时.*不直接写磁盘/);
+    assert.match(body, /Antigravity 授课窗.*交接.*归档入账/);
+    assert.doesNotMatch(body, /只有阅读端写|学生作答时落盘|文件一变阅读端自己就更新/);
+  }
 });
 
 /* ── 调用面：源码层只剩原生工具名 ────────────────────────────────────────

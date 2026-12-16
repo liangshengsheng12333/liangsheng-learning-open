@@ -31,7 +31,7 @@ Traditional conversational LLM tutoring often suffers from four fundamental flaw
 3. **Aimless chapter-grinding & exam disorientation**: Without countdown timelines, spaced repetition, and structured error tracking, users struggle when preparing for real exams or interviews.
 4. **Code-only bias**: Many study tools assume all tasks are coding in Python or JavaScript, leaving calculus proofs, linear algebra deductions, and humanities case analyses completely unserved.
 
-**`liangsheng-learning` (凉笙学习)** dissolves these barriers. It systematically unites **StudyMate** (an industrial DAG prerequisite course engine powered by 5 concurrent backend subagents) with **Good-Learning** (a battle-tested methodology featuring exam countdown schedules, 4-step graduated examples, dual-track error logs, and printable blank worksheet modes), upgraded with the **v3.1 Master Teaching Engine & Deterministic Handoff CLI**, to deliver a high-fidelity, evidence-grounded autonomous learning operating system across all disciplines.
+**`liangsheng-learning` (凉笙学习)** dissolves these barriers. It systematically unites **StudyMate** (an industrial DAG prerequisite course engine powered by 5 concurrent backend subagents) with **Good-Learning** (a battle-tested methodology featuring exam countdown schedules, 4-step graduated examples, dual-track error logs, and printable blank worksheet modes), focused on **Google Antigravity** and upgraded with the **v3.1 Master Teaching Engine & Deterministic Local CLI** ([ADR-0019](docs/adr/0019-退役DSH与OpenAI适配聚焦Antigravity.md)), to deliver a high-fidelity, evidence-grounded autonomous learning operating system across all disciplines.
 
 > **✨ Open-Source Privacy & Cleanliness Guarantee**: This open-source release is strictly sanitized and **contains zero private character cards or personal learner data**. The default study workspace points to `~/StudyMate`, and it ships with a clean, neutral starter mentor template aligned with the **v3.1 Master Teaching Playbook (`teaching-playbook.md`) × Google LearnLM pedagogical principles** so anyone can clone and use it out of the box.
 
@@ -71,12 +71,12 @@ Traditional conversational LLM tutoring often suffers from four fundamental flaw
 
 ## 🏛️ System Architecture
 
-Inside Google Antigravity, Liangsheng Learning separates academic orchestration from single-lesson tutoring across **two top-level entry skills + 5 backend committee subagents + a `handoffs/` sandbox**:
+The npm package version is `2.0.4`. Inside Google Antigravity, the **v3.1** teaching engine hands off one lesson or lesson slice at a time. It separates academic orchestration from single-lesson tutoring across **two top-level entry skills + 5 backend committee subagents + a `handoffs/` sandbox**:
 
 ```mermaid
 flowchart TD
     User["Student (User)"] <-->|"Intake / Flash Diagram / Archive / Maps / Sync"| LL["Academic Coordinator (liangsheng-learning)"]
-    User <-->|"1 Window = 1 Lesson: v3.1 Teaching Engine + generative_ui"| LT["Dedicated Tutor (liangsheng-tutor)"]
+    User <-->|"One lesson or slice per tutor window, with a written handoff"| LT["Dedicated Tutor (liangsheng-tutor)"]
 
     subgraph Subagents ["Antigravity Backend Subagents (agents/*.md)"]
         RS["Resource Scout (resource-scout)"]
@@ -122,7 +122,7 @@ This open-source edition **ships with zero private character cards**, while pres
 
 ## 📂 Workspace Structure
 
-Course materials, shared memory, optional persona cards, and sandbox handoffs live inside your dedicated study workspace (priority: explicit path -> `LIANGSHENG_STUDY_WORKSPACE` -> `STUDYMATE_WORKSPACE` -> `LEARN_WORKSPACE` -> default `~/StudyMate`):
+Course materials, shared memory, optional persona cards, and sandbox handoffs live inside your dedicated study workspace (priority: explicit `--workspace` -> `LIANGSHENG_STUDY_WORKSPACE` -> `STUDYMATE_WORKSPACE` -> `LEARN_WORKSPACE` -> current directory `cwd` (when it contains `.learning/subjects/`) -> default `~/StudyMate`; a directory counts as a workspace when `.learning/subjects/` exists):
 
 ```text
 ~/StudyMate/
@@ -151,13 +151,13 @@ Course materials, shared memory, optional persona cards, and sandbox handoffs li
 
 ### Source Repository Layout
 
-Following [ADR-0018](docs/adr/0018-脱离上游独立维护.md), the repository is maintained as an independent hard fork of StudyMate v2.0.4 with domain-grouped directories:
+Following [ADR-0018](docs/adr/0018-脱离上游独立维护.md) and [ADR-0019](docs/adr/0019-退役DSH与OpenAI适配聚焦Antigravity.md), the repository is maintained as an independent hard fork focused on **Google Antigravity** and local offline export CLI (DSH host runtime, OpenAI/Codex plugin adapters, and legacy Python mindmap scripts have been retired):
 
 | Directory | Purpose |
 | --- | --- |
-| `skills/` | Unified root for all skill sources: `liangsheng/` (dual top-level entries & `references/`), `roles/` (12 standardized role & protocol skills), `dsh/` (DSH presets), and `platforms/` (`antigravity/`, `openai/`) |
-| `bin/` | CLI & host entrypoints (`studymate.mjs`, `dsh-plugin.ts`) with platform builders in `antigravity/`, `openai/`, and `shared/` |
-| `lib/` | Native TypeScript engine organized as acyclic architectural domains (`core/`, `util/`, `data/`, `routes/`, `host/`, `tools/`, `tasks/`, `watch/`, `ask/`, `lab/`, `export/`, `reach/`, `katex/`) plus browser reader `client.js` |
+| `skills/` | Unified root for skill sources: `liangsheng/` (dual top-level entries & `references/`), `roles/` (12 standardized role & protocol skills), and `platforms/antigravity/` (Antigravity plugin manifest & routing rules) |
+| `bin/` | Deterministic local CLI (`studymate.mjs` with 6 subcommands: `build-antigravity`, `export`, `summary-map`, `sanitize-svg`, `handoff-check`, `handoff-apply`) plus Antigravity & shared builders in `antigravity/` and `shared/` |
+| `lib/` | Native TypeScript engine converged into 5 acyclic domains (`core/`, `util/`, `data/`, `export/`, `katex/`) plus the zero-build offline reader `client.js` |
 | `templates/` | Workspace scaffolds grouped into `records/` (YAML configs/records & `workspace.gitignore`), `reference/` (Markdown study templates), `personas/` (neutral v3.1 LearnLM starter mentor template), `lab/`, and `lab-archetypes/` |
 | `schemas/` · `scripts/` · `docs/` | JSON Schema contracts, automated test/release gates, and usage/spec/ADR documentation |
 
@@ -197,10 +197,10 @@ This command automatically:
 - **Coordinator window (`liangsheng-learning`)**: *"开启凉笙学习"* / *"图解快闪：讲解 TCP 拥塞控制"* / *"我想学 C++"* / *"帮我备考计算机网络"* / *"同步进度"* / *"上传进度"*
 - **Dedicated tutor window (`liangsheng-tutor`)**: *`/liangsheng-tutor 请按派单卡开课：<subject_path>/handoffs/dispatch-*.md`*
 
-### 3. Essential CLI Commands (Export, Mindmaps, Handoff Gates & SVG Sanitizer)
+### 3. Essential CLI Commands (Export, Mindmaps, SVG Sanitizer & Handoff Gates)
 
 ```powershell
-# Export workspace (always pass --workspace explicitly to avoid multi-host config drift)
+# Export workspace (always pass --workspace explicitly to avoid config drift)
 node "bin/studymate.mjs" export --workspace "~/StudyMate"
 
 # Export a single subject
@@ -209,12 +209,14 @@ node "bin/studymate.mjs" export --workspace "~/StudyMate" --subject "cpp-primer"
 # Generate 2048x1180 SVG review mindmap
 node "bin/studymate.mjs" summary-map "<input.json>" "<subject_path>/reference/复盘导图/每日复盘导图-<YYYY-MM-DD>.svg"
 
-# Deterministically sanitize a mental-model SVG into a portable static SVG
+# Sanitize a mental-model SVG into a static safe vector graphic (pass --in-place to overwrite)
 node "bin/studymate.mjs" sanitize-svg "<input.svg>" "<subject_path>/reference/思维模型/<node_id>-<model>.svg" --json
 
-# Read-only handoff verification & atomic archival
-node "bin/studymate.mjs" handoff-check --workspace "~/StudyMate" --file "<handoff.md>" --json
-node "bin/studymate.mjs" handoff-apply --workspace "~/StudyMate" --file "<handoff.md>" --json
+# Read-only verification of a completed final-slice (or full) tutor handoff without moving files
+node "bin/studymate.mjs" handoff-check --workspace "~/StudyMate" --file "<final-handoff.md>" --json
+
+# Atomically archive the matched batch (dispatches, checkpoints, and handoffs) after check, ledger update, and export succeed
+node "bin/studymate.mjs" handoff-apply --workspace "~/StudyMate" --file "<final-handoff.md>" --json
 ```
 
 Open `<workspace>/export/index.html` in any browser, click **"📄 试卷留白模式"**, and press `Ctrl+P` to generate your paper test sheet.
@@ -223,8 +225,9 @@ Open `<workspace>/export/index.html` in any browser, click **"📄 试卷留白�
 
 ```bash
 npm test
-node --test scripts/tests/test_liangsheng_fusion.mjs scripts/tests/test_cli_mvp.mjs
+npm run guard:export
 npm run test:benchmark
+npm run test:release
 ```
 
 ---
@@ -232,7 +235,7 @@ npm run test:benchmark
 ## 🛡️ Scope, Compatibility & Data Permissions
 
 - **Intended Scope**: Structured self-study, deadline-driven exam preparation, evidence-backed misconception review, offline static courseware export (with printable blank worksheets), and vector mindmap/mental-model generation. Routine software development, debugging, and repo maintenance requests do not auto-trigger learning workflows.
-- **Host & Platform Support**: The dual top-level skills (`liangsheng-learning` / `liangsheng-tutor`) are designed for **Google Antigravity**; the underlying `skills/roles/`, schemas, and CLI also support DSH and OpenAI/Codex. Runs on Node.js (zero Python dependency) across Windows, macOS, and Linux, defaulting to `~/StudyMate`.
+- **Host & Platform Support**: Focused on **Google Antigravity** ([ADR-0019](docs/adr/0019-退役DSH与OpenAI适配聚焦Antigravity.md); DSH host runtime, OpenAI/Codex adapters, and legacy Python mindmap scripts have been retired). Runs on Node.js (zero Python dependency) across Windows, macOS, and Linux, defaulting to `~/StudyMate`.
 - **Local-First Privacy & Sandbox Boundaries**: All learning records stay locally in `<LEARN_WORKSPACE>` with zero telemetry or credential harvesting. The plugin directory is read-only; `liangsheng-tutor` writes exclusively inside `<subject_path>/handoffs/` and never mutates official records or runs Git commands. Git sync executes only on explicit user passphrase commands and enforces `.gitignore` protection for `.learning/local-env.yaml`, `export/`, and `.stage/`.
 
 ---

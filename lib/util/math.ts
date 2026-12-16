@@ -4,7 +4,7 @@
    公式这件事的判据都在这里，每一条只有一份：
 
      · **随包发的 KaTeX dist**（`lib/katex/**`）的清单与取址判据。三处读它，谁都不许自己拼
-       第二份路径：`lib/routes/math-route.ts`（Host 半把字节投送给阅读端，`/api/studymate/math/…`）；
+       第二份路径：离线资源投送端点（`/api/studymate/math/…`）；
        `lib/export/plan.ts`（导出时把同一批字节搬进产物：JS 走 vendor 包装壳、CSS/字体落
        `assets/katex/`）；`scripts/tests/test_host_math_route.mjs`（拿盘上的 dist 与
        `lib/katex/README.md` 说的形状对账，CSS 里的 `url(fonts/…)` ↔ 盘上的 `fonts/*.woff2`）。
@@ -182,10 +182,25 @@ export function hasMathInProse(text: unknown): boolean {
   if (typeof text !== 'string') return false;
   const kept: string[] = [];
   let fenced = false;
+  let fenceBuf: string[] = [];
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
-    if (/^```\w*\s*$/.test(line)) { fenced = !fenced; kept.push(''); continue; }
-    kept.push(fenced ? '' : line);
+    if (!fenced) {
+      if (/^```\w*\s*$/.test(line)) {
+        fenced = true;
+        fenceBuf = [];
+        kept.push('');
+        continue;
+      }
+      kept.push(line);
+    } else if (/^```\s*$/.test(line)) {
+      fenced = false;
+      fenceBuf = [];
+      kept.push('');
+    } else {
+      fenceBuf.push(line);
+    }
   }
+  if (fenced) kept.push(...fenceBuf);
   return MATH_PROSE_PATTERN.test(kept.join('\n').replace(/`[^`\n]*`/g, ' '));
 }
 

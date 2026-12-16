@@ -9,7 +9,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { parseYaml, pyStrip, resolvePlainScalar } from '../../lib/util/yaml.ts';
-import { configFile, dshHome, resolveRoot, resolveWorkspace } from '../../lib/data/workspace.ts';
+import { locateWorkspace, resolveRoot, resolveWorkspace } from '../../lib/data/workspace.ts';
 
 const TEMPS = [];
 after(() => {
@@ -329,21 +329,26 @@ test('配置里的空白会被去掉：路径不会带上手滑的空格', () =>
   assert.equal(resolveWorkspace(file), '/tmp/工作区');
 });
 
-test('默认配置位置：DSH_HOME 优先，其次是 ~/.dsh', () => {
-  const saved = process.env.DSH_HOME;
+test('默认工作区定位按显式参数/环境变量/cwd 生效，不再隐式读取 DSH_HOME', () => {
   const dir = tmpDir();
-  try {
-    process.env.DSH_HOME = dir;
-    assert.equal(dshHome(), dir);
-    assert.equal(configFile(), path.join(dir, 'studymate-config.yaml'));
-    // 不传参数时读的就是这个默认位置
-    fs.writeFileSync(configFile(), 'workspace: /tmp/默认位置\n');
-    assert.equal(resolveWorkspace(), '/tmp/默认位置');
+  const dshDir = path.join(dir, 'dsh');
+  const dshWs = path.join(dir, 'dsh-ws');
+  const envWs = path.join(dir, 'env-ws');
+  const cwdWs = path.join(dir, 'cwd-ws');
+  fs.mkdirSync(path.join(dshDir), { recursive: true });
+  fs.mkdirSync(path.join(dshWs, '.learning', 'subjects'), { recursive: true });
+  fs.mkdirSync(path.join(envWs, '.learning', 'subjects'), { recursive: true });
+  fs.mkdirSync(path.join(cwdWs, '.learning', 'subjects'), { recursive: true });
+  fs.writeFileSync(path.join(dshDir, 'studymate-config.yaml'), `workspace: ${JSON.stringify(dshWs)}\n`);
 
-    delete process.env.DSH_HOME;
-    assert.equal(configFile(), path.join(os.homedir(), '.dsh', 'studymate-config.yaml'));
-  } finally {
-    if (saved === undefined) delete process.env.DSH_HOME;
-    else process.env.DSH_HOME = saved;
-  }
+  // 即使设置了 DSH_HOME，也不会优先读旧 DSH 配置，而是按 cwd / 显式环境变量定位
+  assert.equal(locateWorkspace({ cwd: cwdWs, env: { DSH_HOME: dshDir } }), path.resolve(cwdWs));
+  assert.equal(
+    locateWorkspace({ cwd: cwdWs, env: { DSH_HOME: dshDir, STUDYMATE_WORKSPACE: envWs } }),
+    path.resolve(envWs),
+  );
+  assert.equal(
+    locateWorkspace({ workspace: cwdWs, cwd: dir, env: { STUDYMATE_WORKSPACE: envWs } }),
+    path.resolve(cwdWs),
+  );
 });

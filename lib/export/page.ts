@@ -6,7 +6,7 @@
 
      index.html            壳：画布、脚本顺序、无脚本时的一句话
      host.js               最小宿主：冻结模块表 + fetch 应答 + 取图地址改写
-     boot.js               挂载：把 lib/client.js 当 DSH 客户端插件那样 apply 起来
+     boot.js               挂载：加载 lib/client.js
      studymate-client.js   **lib/client.js 逐字拷贝**（一个字节都不改，见下）
      vendor/*.js           React 的 production CJS 构建，包一层 module/exports/require/process
      data.js               整份 library 快照 + 参考资料正文（JSON）
@@ -41,7 +41,7 @@ export const MANIFEST_FILE = 'export.json';
 export const VENDOR_DIR = 'vendor';
 export const ASSETS_DIR = 'assets';
 
-/** 与 `bin/dsh-plugin.ts` 里那几条路由同名——离线页面就地作答这几条（见 hostScript）。 */
+/** 与阅读端约定的接口路径同名——离线页面就地应答这几条（见 hostScript）。 */
 export const LIBRARY_ENDPOINT = '/api/studymate/library';
 export const REFERENCE_ENDPOINT = '/api/studymate/reference';
 export const ASSET_ENDPOINT = '/api/studymate/asset';
@@ -104,7 +104,7 @@ export function splitVendor(text: string): { moduleName: string; body: string } 
 /* ── 三个脚本产物 ───────────────────────────────────────────────────────── */
 
 export interface ExportData {
-  /** 整份 library 快照（形状 = `readLibrary()` 的返回值，与 DSH 的 `/api/studymate/library` 同一份）。 */
+  /** 整份 library 快照（形状 = `readLibrary()` 的返回值，与离线页面的 `/api/studymate/library` 同一份）。 */
   library: unknown;
   /** 参考资料正文：`{ [科目 slug]: { [reference 内相对路径]: 文本 } }`。 */
   reference: Record<string, Record<string, string>>;
@@ -113,28 +113,28 @@ export interface ExportData {
 }
 
 /**
- * `data.js`：整份快照就是一段 JSON 赋值。
+ * `data.js`：将快照作为字符串交给 JSON.parse，保留 __proto__ 等自有键。
  *
  * 为什么把 `<` 转义掉：内容里出现 `</script>`（比如课件里讲 HTML 的代码块）会把脚本标签提前
  * 闭合，页面从此崩在一半——JSON 里 `\u003c` 与 `<` 等价，转义不影响数据。
  */
 export function dataScript(data: ExportData): string {
-  const json = JSON.stringify(data).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, (ch) => (ch === '\u2028' ? '\\u2028' : '\\u2029'));
-  return `/* StudyMate 导出的离线数据：整份工作区快照（与 DSH 的 GET /api/studymate/library 同一形状）。
+  const json = JSON.stringify(JSON.stringify(data)).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, (ch) => (ch === '\u2028' ? '\\u2028' : '\\u2029'));
+  return `/* StudyMate 导出的离线数据：整份工作区快照（与离线页面的 GET /api/studymate/library 同一形状）。
    只读——离线页面不写任何学习数据。 */
-window.__STUDYMATE_EXPORT__ = ${json};
+window.__STUDYMATE_EXPORT__ = JSON.parse(${json});
 `;
 }
 
 /**
  * `host.js`：最小宿主。
  *
- * 与 DSH 的差别只有五处，**每一处都只在这一个文件里**（`lib/client.js` 一个字都不用改）：
+ * 离线适配集中在以下五处，复用阅读端本体：
  *   ① 冻结模块表：宿主给阅读端 9 个键，这里只备它真正 require 的 react（其余键一次都没要过，
  *      要了就会在 `__smRequire` 上抛出来——这是刻意的，别悄悄补一堆空对象）；
  *   ② 插件注册口 `window.__ModuleLoader__`：阅读端按插件规范往它登记工厂；
  *   ③ `fetch`：阅读端读的接口（library / reference）就地作答——离线页面没有 Host 半；
- *      **写请求一律回 403 并说清去哪写**（作答与资料都要回 DSH 里写），不假装成功；
+ *      拒绝离线写入，并提示正式记录的归档入口；
  *   ④ 变更推送（#74）：离线页面是快照，没有 Host 半可推——用一个**静默的 EventSource 替身**，
  *      不让真 EventSource 去连 `/api/studymate/events`（`file://` 下必然失败，控制台会脏）；
  *   ⑤ 取图地址：阅读端按宿主路由写 `/api/studymate/asset?…`，离线页面里图与页面同处一个目录
@@ -167,12 +167,16 @@ export function hostScript(math: boolean): string {
   var ASSET_ENDPOINT = ${JSON.stringify(ASSET_ENDPOINT)};
   var ATTEMPTS_ENDPOINT = ${JSON.stringify(ATTEMPTS_ENDPOINT)};
 
+  /* 失败响应统一走阅读端路由信封：{ ok: false, error: { code, message } }（与 lib/data/route-envelope.ts 一致）。 */
+  function errorEnvelope(code, message) {
+    return { ok: false, error: { code: code, message: message } };
+  }
+
   /* 离线页面是**只读**的：这条话说一次，两处写入口（作答、资料）都照它回。 */
-  var READ_ONLY = {
-    error: 'read-only',
-    message: '这是导出的离线页面，只能读：作答与资料都要回 DSH 的阅读端里写'
-      + '（那里才会落进 attempts/ 与 reference/）。这次作答只留在当前这一屏。',
-  };
+  var READ_ONLY = errorEnvelope(
+    'read-only',
+    '离线页面只提供当前屏幕的交互反馈。正式学习记录请通过 Antigravity 授课窗交接归档。'
+  );
 
   /* ① 冻结模块表（宿主的懒 CJS 模型）：vendor/ 下的第三方构建按名字登记，第一次取用才跑。
      执行时把 CommonJS 那四样（module / exports / require / process）递进去——**不是可选的**：
@@ -205,8 +209,7 @@ export function hostScript(math: boolean): string {
     load: function (entry) { window.__STUDYMATE_CLIENT__ = entry; },
   };
 
-  /* ②′ 公式资源的位置（#91）：阅读端默认去 Host 半的投送路由取（DSH 里那条
-     /api/studymate/math/…），导出页没有 Host 半——与取图那条改写同一个口径，用一个全局把
+  /* ②′ 公式资源的位置（#91）：导出页用一个全局变量把
      产物里的位置告诉它。css 给相对路径（相对 index.html，也就是产物根），字体随样式表自己
      的 URL 解析（url(fonts/…)），所以只需要这一个字段；js 给空串 = 引擎必须已经挂在
      window.katex 上（产物里那份走 vendor 包装壳登记进模块表，由 boot.js 取出来挂上）。
@@ -214,7 +217,7 @@ export function hostScript(math: boolean): string {
      hostScript 的文档注释（那是这条理由的落点）。 */
   window.__STUDYMATE_MATH__ = ${mathSource};
 
-  /* ③ fetch 应答：形状照 Host 半那几条路由（bin/dsh-plugin.ts 与各子系统自己的路由模块）。 */
+  /* ③ fetch 应答：形状照阅读端约定的接口响应格式。 */
   function json(body, status) {
     return new Response(JSON.stringify(body), {
       status: status || 200,
@@ -235,8 +238,9 @@ export function hostScript(math: boolean): string {
     var method = String((options && options.method) || 'GET').toUpperCase();
     var target = withoutQuery(url);
     if (target === LIBRARY_ENDPOINT) {
-      if (!DATA.library) return Promise.resolve(json({ error: '导出数据没装进来（data.js 缺失或被改坏）' }, 500));
-      return Promise.resolve(json(DATA.library));
+      if (method !== 'GET' && method !== 'HEAD') return Promise.resolve(json(READ_ONLY, 405));
+      if (!DATA.library) return Promise.resolve(json(errorEnvelope('internal', '导出数据没装进来（data.js 缺失或被改坏）'), 500));
+      return Promise.resolve(method === 'HEAD' ? new Response(null, { headers: { 'content-type': 'application/json' } }) : json(DATA.library));
     }
     if (target === REFERENCE_ENDPOINT) {
       if (method !== 'GET') return Promise.resolve(json(READ_ONLY, 403));
@@ -246,7 +250,7 @@ export function hostScript(math: boolean): string {
       var forSubject = DATA.reference && DATA.reference[slug];
       var text = forSubject ? forSubject[rel] : undefined;
       if (typeof text !== 'string') {
-        return Promise.resolve(json({ error: 'not-found', message: '导出时没有这一份资料（或者它不是文本）' }, 404));
+        return Promise.resolve(json(errorEnvelope('not-found', '导出时没有这一份资料（或者它不是文本）'), 404));
       }
       return Promise.resolve(json({ text: text, entry: { path: rel } }));
     }
@@ -254,10 +258,10 @@ export function hostScript(math: boolean): string {
       // 作答是**写**：离线页面不落盘（也不假装落了）。这一屏照常判分，只是回不去。
       return Promise.resolve(json(READ_ONLY, 403));
     }
-    return Promise.resolve(json({
-      error: 'not-found',
-      message: '离线页面只应答 library 与 reference 的读请求（写请求一律 403），收到的是：' + target,
-    }, 404));
+    return Promise.resolve(json(errorEnvelope(
+      'not-found',
+      '离线页面只应答 library 与 reference 的读请求，收到的是：' + target
+    ), 404));
   };
 
   /* ④ 变更推送：离线页面是**导出那一刻的快照**，没有 Host 半可以推。
@@ -325,7 +329,7 @@ export function bootScript(): string {
     var React = window.__smRequire('react');
     var client = window.__smRequire('react-dom/client');
     /* 公式引擎（#91）：产物里那份 KaTeX 在 vendor 的包装壳里（守卫按哈希核对它是不是上游构建的
-       逐字节拷贝）。DSH 那边是一个 classic script，UMD 自己会写上 window.katex；这里是懒登记的
+       逐字节拷贝）。这里是懒登记的
        模块，得取一次才执行——判据因此是同一条：**阅读端只看 window.katex**。
        取不到就不挂（这次导出没带公式资源 / 壳坏了）：阅读端那边降级成可读的 TeX 原文。 */
     try { window.katex = window.__smRequire('katex'); } catch (error) { /* 没有就算了，别挡住页面 */ }
@@ -401,7 +405,7 @@ export function indexHtml(options: IndexOptions): string {
 <body>
 <div id="studymate-export" title="${escAttr(options.note)}"></div>
 <noscript>
-  <div class="smb-export-error">这个页面和 DSH 里的阅读端是同一份渲染代码，所以它需要脚本才能画出来。
+  <div class="smb-export-error">离线阅读页面需要启用脚本才能显示。
   在浏览器里允许这个页面运行脚本即可（它不联网：数据、样式、图都在这个目录里）。</div>
 </noscript>
 ${scripts}
@@ -437,6 +441,7 @@ export function scriptFiles(reactFiles: Record<VendorKey, string>, math: boolean
  * 换一种镜像方式（比如去掉里层的 `assets/`）就得在页面里再写一次路径规整，那是两份真相。
  */
 export function assetProductPath(slug: string, rel: string): string {
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error('非法科目 slug');
   return `${ASSETS_DIR}/${slug}/${rel.split('\\').join('/')}`;
 }
 

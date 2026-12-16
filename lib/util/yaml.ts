@@ -18,28 +18,9 @@
    已知后果：写 `title: no` 会得到布尔 false，跟 PyYAML 一样。这不是 bug，是对齐。
    ───────────────────────────────────────────────────────────────────────── */
 
-/* ── 可选构造（默认全关，只有 cordis 补丁/预设文件打开） ─────────────────────
-   学习文件的实测里没有标签与块标量，所以默认**见到就报错**是这套解析器的安全属性：
-   解析错的后果比报错难查得多。但安装器要读的两份文件是 DSH 自己的配置
-   （`~/.dsh/profiles/<profile>/cordis.patch.yml` 与 `skills/dsh/learning/agent.cordis.yml`），
-   它们合法地用了 `!!js` 标签与 `>-` / `|` 块标量——PyYAML 侧靠两个自定义 Loader 支持它们。
-   同一份 profile 补丁还可能是 DSH 设置页写出来的：长文本会按 YAML 的 plain 标量续行
-   折到下一行（`description: …; suited` + 缩进一行的 `to complex …`），这不是非法 YAML。
-   插件在启动时要读它做冲突检查；读不了就整条跳过，于是「学习模式」会从模式选择器里消失。
-   所以多行 plain 标量也做成**显式开启**的能力（`plainScalarContinuation`）。
-
-   这几类构造还会**交叉**：DSH 设置页的 graph-memory 三项写成 `!!js >-`（标签 + 块标量），
-   所以「带标签的块标量」也按同一条路读——先剥标签认出块头，正文读完再按 `tags` 的口径取值，
-   与 `!!js` 的单行值一致。组合与单开都只走显式开启，默认仍报错。
-
-   所以这里把这几类构造做成**显式开启**的能力，而不是放宽默认：不开就跟以前一字不差地报错，
-   开了才解析（调用方是 lib/data/preset.ts，见那里对两种标签语义的说明）。学习文件仍走默认关闭，
-   宁可炸，也不要静默把两行折成一个值。
-
-   `tags` 的两种语义对应 PyYAML 侧的两个 Loader：
-     · `'scalar'`     —— `!!js <原文>` 直接取原文（PatchLoader：profile 补丁文件用）；
-     · `'expression'` —— `!!js <原文>` 读成 `{__jsExpr: 原文}`，即 DSH 自己加载未求值 !!js 节点
-                         时的原生 JSON 表示（PresetLoader：预设文件用，它的结果要内联进补丁）。 */
+/* 学习文件默认拒绝标签、块标量和多行 plain 标量，调用方可逐项显式开启。
+   带标签的块标量先剥标签、读取块，再按 tags 处理。scalar 返回标量原文，
+   expression 返回 {__jsExpr: 原文}。两种模式都不执行表达式。 */
 export type YamlTags = 'scalar' | 'expression';
 
 export interface YamlParseOptions {
@@ -50,9 +31,7 @@ export interface YamlParseOptions {
   /** 允许 `|` / `>` 块标量；省略＝见到块标量报错。 */
   blockScalars?: boolean;
   /**
-   * 允许多行 plain 标量（值折到下一行）。YAML 里这是合法写法，DSH 自己的
-   * `cordis.patch.yml` 就会这么写（例如设置页生成的长 `description`）；省略＝见到续行报错。
-   * 学习文件仍按默认关闭：那边宁可炸，也不要静默把两行折成一个值。
+   * 允许多行 plain 标量。学习文件默认拒绝续行，防止意外合并相邻内容。
    */
   plainScalarContinuation?: boolean;
   /** 允许**一对**文档标记（开头的 `---`、结尾的 `...`）；省略＝见到就报错（一个文件只解析一个文档）。 */
@@ -278,7 +257,7 @@ function withoutDocumentMarkers(text: string): string {
 
 function indexLines(text: string, file: string): SourceLine[] {
   // 实测 21 个真文件全是 \n 结尾；这里顺手归一 CRLF，免得 \r 混进标量尾巴。
-  // 开头的 BOM 按 YAML 的规矩跳过（PyYAML 也认）——两份 cordis 配置都可能带 BOM。
+  // 开头的 BOM 按 YAML 的规矩跳过（PyYAML 也认）。
   const normalized = String(text).replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
   const source = active.documentMarkers ? withoutDocumentMarkers(normalized) : normalized;
   const rawLines = source.split('\n');
@@ -398,7 +377,7 @@ function splitTag(text: string): { rest: string; width: number } | null {
   return { rest: pyStrip(text.slice(match[0].length)), width: match[0].length };
 }
 
-/** 标签节点读到的**字符串**值：`scalar` 取原文，`expression` 包成 DSH 的 `{__jsExpr}`。 */
+/** 标签节点读到的**字符串**值：`scalar` 取原文，`expression` 包成 `{__jsExpr}`。 */
 function applyTag(raw: string): unknown {
   return tagsMode() === 'expression' ? { __jsExpr: raw } : raw;
 }
@@ -409,9 +388,7 @@ function isBlockScalarHeader(text: string): boolean {
 
 /**
  * 值是块标量时返回它的头与「要不要过标签」。裸头如 `>-` 直接读；带标签的头如 `!!js >-`
- * 先剥掉标签再判——DSH 的 profile 补丁就这么写（graph-memory 的 embedding 三项），
- * 只认裸头的调用点会把它当 plain 标量，接着撞进续行规则报错，整份补丁读不出来，
- * 学习模式于是静默不注册。返回 null＝不是块标量。
+ * 先剥标签识别块头，避免把带标签的块标量误判为 plain 标量。返回 null 表示没有块头。
  */
 function blockScalarHeader(text: string): { header: string; tagged: boolean } | null {
   if (isBlockScalarHeader(text)) return { header: text, tagged: false };
@@ -489,7 +466,7 @@ function parseFlowValue(text: string, i: number, line: SourceLine, file: string,
   i = skipFlowSpace(text, i);
   const tag = splitTag(text.slice(i));
   if (tag) {
-    // 标签下的值只支持标量：集合加标签在 cordis 配置里没有出现过，宁可不支持也不猜。
+    // 标签下的值只支持标量：遇到集合直接报错。
     const inner = parseFlowValue(text, i + tag.width, line, file, true);
     if (inner.value !== null && typeof inner.value === 'object') {
       fail(file, line, i + 1, line.raw, '不支持给集合加 !!js 标签');
@@ -609,7 +586,7 @@ function isPlainScalarStart(text: string): boolean {
  *   · 续行必须比当前块缩进更深——缩进回到同级就交回上层；
  *   · 续行里出现 `": "` 是非法 YAML（plain 标量不能含映射冒号），当场报错。
  *
- * 只在 `plainScalarContinuation` 打开时被调用（DSH 的 cordis 配置）；学习文件仍走
+ * 只在 `plainScalarContinuation` 打开时被调用；学习文件仍走
  * 「多行 plain 标量 ⇒ 报错」的老路。
  */
 function readPlainContinuation(
@@ -813,7 +790,7 @@ function parseChild(lines: SourceLine[], i: number, parentIndent: number, file: 
  * 解析这一小撮学习文件用的 YAML 子集。
  *
  * @param {string} text 文件全文
- * @param {YamlParseOptions} [options] 出错信息里要写的文件名；以及两份 cordis 配置才需要的
+ * @param {YamlParseOptions} [options] 出错信息里要写的文件名；以及可选的
  *        `tags` / `blockScalars` / `plainScalarContinuation`（默认关闭，见文件头那段说明）
  * @returns {unknown} 映射、序列或标量；空文档返回 null
  */
@@ -842,8 +819,7 @@ export function parseYaml(text: string, options: YamlParseOptions = {}): unknown
         return parseInlineValue(joined, first, first.indent + 1, file);
       }
       if (lines.length > 1) {
-        // 整个文档就是一个多行 plain 标量（YAML 把续行折进同一个标量）。DSH 配置的
-        // 顶层必须是列表，这里读出来之后由调用方报「顶层必须是 YAML 列表」，比解析错误更准。
+        // 整个文档是多行 plain 标量时，顶层类型由调用方校验。
         if (plainScalarContinuationEnabled() && isPlainScalarStart(head)) {
           return readPlainValue(lines, first, 0, first.indent - 1, head, file).value;
         }

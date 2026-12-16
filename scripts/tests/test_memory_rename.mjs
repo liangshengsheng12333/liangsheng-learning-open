@@ -107,8 +107,6 @@ const EXEMPT_FILES = new Map([
   // 下面三条要把旧名**喂进去**才钉得住「旧名不再被认成记忆」——它们提旧名是故意的，
   // 而且只出现在反证输入那几行。这不是漏洞：除了这三条，别的活文件一个字都不许有。
   ['scripts/tests/test_memory_rename.mjs', '这条判据本身要把旧名当搜索针'],
-  ['scripts/tests/test_watch_notice.mjs', '反证输入：旧名要落回普通文件（`workspace` 域）'],
-  ['scripts/tests/test_host_ask_session.mjs', '反证输入：只有旧名那份文件时不该注入'],
 ]);
 
 /** 豁免目录：决策记录。得同时写出旧名与新名，才记得下「从哪个名字改成哪个名字」。 */

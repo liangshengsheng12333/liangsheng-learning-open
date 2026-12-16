@@ -1,13 +1,13 @@
-/* 导出 · **无头宿主的命令行**（`bin/studymate.mjs export` → `lib/export/cli.ts`）
+/* 导出 · **离线阅读导出命令行**（`bin/studymate.mjs export` → `lib/export/cli.ts`）
    ────────────────────────────────────────────────────────────────────────
-   Antigravity / Codex·ChatGPT Work 里没有阅读端，学生的阅读体验全靠导出（ADR-0003）。
-   那两条路径上跑的是 Node，所以这张套件跑的是**真的子进程**（`node bin/studymate.mjs export …`），
+   Antigravity 离线阅读体验全靠导出（ADR-0003 / ADR-0019）。
+   那条路径上跑的是 Node，所以这张套件跑的是**真的子进程**（`node bin/studymate.mjs export …`），
    不是把函数调一遍——技能将来拼的就是这条命令行。
 
    钉住三件事：
 
-     · **没有参数也能跑**（无头侧「课完默认导一份」就是这一条）：工作区按
-       `--workspace` → `$LEARN_WORKSPACE` → `~/.dsh/studymate-config.yaml` → 当前目录 的顺序定位；
+     · **没有参数也能跑**（课完默认导一份）：工作区按
+       `--workspace` → `$LIANGSHENG_STUDY_WORKSPACE` / `$STUDYMATE_WORKSPACE` / `$LEARN_WORKSPACE` → 当前目录 的顺序定位；
      · **可重复**：课完再跑一次就覆盖同名文件，新课内容进新产物（幂等，不残留旧内容）；
      · 失败要给人话：参数写错、指到不是工作区的目录、一个工作区都找不到，各有一句能照着做的报错。
 
@@ -25,14 +25,14 @@ import { addSecondSubject, fakeReactRoot, writeExportWorkspace } from './fixture
 
 const CLI = path.join(ROOT, 'bin', 'studymate.mjs');
 
-/** 一次真调用。`env` 里带上夹具 React 与隔离的 DSH_HOME。 */
+/** 一次真调用。`env` 里带上夹具 React 并禁用本机默认库回退，防止污染本机工作区。 */
 function runCli(args, options = {}) {
   const result = spawnSync(process.execPath, [CLI, ...args], {
     encoding: 'utf8',
     cwd: options.cwd ?? ROOT,
     env: {
       ...process.env,
-      DSH_HOME: options.dshHome,
+      STUDYMATE_NO_DEFAULT_WORKSPACE: '1',
       STUDYMATE_REACT_DIR: options.reactRoot,
       LIANGSHENG_STUDY_WORKSPACE: options.liangshengWorkspace ?? '',
       STUDYMATE_WORKSPACE: options.studymateWorkspace ?? '',
@@ -44,16 +44,14 @@ function runCli(args, options = {}) {
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', error: result.error };
 }
 
-/** 现造：临时根 + 工作区 + 空的 DSH_HOME + 夹具 React。 */
+/** 现造：临时根 + 工作区 + 夹具 React。 */
 function fixture(t) {
   const root = tempDir(t, 'studymate-export-cli-');
   const workspace = path.join(root, '学习资料');
-  const dshHome = path.join(root, '空 dsh home');
   fs.mkdirSync(workspace, { recursive: true });
-  fs.mkdirSync(dshHome, { recursive: true });
   writeExportWorkspace(workspace);
   addSecondSubject(workspace);
-  return { root, workspace, dshHome, reactRoot: fakeReactRoot(root) };
+  return { root, workspace, reactRoot: fakeReactRoot(root) };
 }
 
 test('export --workspace：--json 给一行机器可读的结果，产物落成', (t) => {
@@ -73,7 +71,7 @@ test('export --workspace：--json 给一行机器可读的结果，产物落成'
 
 test('无头侧默认导出：**没有参数也能跑**（工作区从当前目录认出来）', (t) => {
   const f = fixture(t);
-  // DSH_HOME 是空的（没有配置文件），cwd 就是工作区 → 走「当前目录」那一条
+  // cwd 就是工作区 → 走「当前目录」那一条
   const result = runCli(['export', '--json'], { ...f, cwd: f.workspace });
   assert.equal(result.status, 0, result.stderr);
   const payload = JSON.parse(result.stdout);

@@ -24,7 +24,7 @@
 | skill-creator 自带的格式校验（UTF-8） | 通过：新技能基础格式 |
 | `git diff --check`、原契约比对 | 通过；原七步盘问、`frontier 空`、教学正文和五个角色规格未改变 |
 
-技能数从 11 变成 12（新增 `learning-discovery`），5 个角色不变；`scripts/tests/test_openai_plugin.mjs`、`test_openai_skills.mjs`、`test_openai_skill_ui.mjs` 里写死的数量断言与 `bin/openai/openai-skill-ui.mjs` 的技能元数据表已同步。新增场景是测试数据，不引入网络测试依赖，不在默认快测或发布检查中调用付费模型。
+技能数从 11 变成 12（新增 `learning-discovery`），5 个角色不变；当时同步更新了原 OpenAI 插件的数量断言与技能元数据表（OpenAI/Codex 适配已随 [ADR-0019](../adr/0019-退役DSH与OpenAI适配聚焦Antigravity.md) 退役）。新增场景是测试数据，不引入网络测试依赖，不在默认快测或发布检查中调用付费模型。
 
 ## 真实对话的执行方式
 

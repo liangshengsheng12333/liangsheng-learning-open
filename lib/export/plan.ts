@@ -5,7 +5,7 @@
    再落地。写完之后的 `export.json` 是同一份清单（加上哈希），对得上才对。
 
    数据来源只有两处，**都不新写解析器**：
-     · 整份阅读端快照 = `readLibrary()` —— 与 DSH 的 `GET /api/studymate/library` 同一份
+     · 整份阅读端快照 = `readLibrary()` —— 与离线页面的 `GET /api/studymate/library` 同一份
        （阅读端要什么形状，导出就要什么形状，这是「同一份渲染代码」的前提）；
      · 参考资料正文 = `readReference()` —— 阅读端点开资料时读的那一条路由，同一份读法。
 
@@ -19,6 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 
+import { isDirectPath, isWithin, resolveWorkspacePaths } from '../util/paths.ts';
 import { readLibrary } from '../data/library.ts';
 import { readReference } from '../data/reference.ts';
 import { cmpCodePoints } from '../core/format.ts';
@@ -53,6 +54,8 @@ export interface ExportProduct {
   text?: string;
   /** asset：盘上的来源文件。 */
   from?: string;
+  /** 科目素材的真实边界，只用于读盘，不进入产物清单。 */
+  sourceRoot?: string;
   bytes: number;
 }
 
@@ -110,19 +113,35 @@ function sha256(text: string | Buffer): string {
   return createHash('sha256').update(text).digest('hex');
 }
 
-function walkFiles(dir: string, prefix = ''): string[] {
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
+/** 第三方构建写入 `export.json` 的包内相对路径（绝不泄漏本机绝对路径，即便来自自定义 STUDYMATE_REACT_DIR）。 */
+function upstreamPackagePath(upstream: string, reactRoot: string, moduleName: string): string {
+  const normalized = upstream.split(path.sep).join('/');
+  const marker = '/node_modules/';
+  const at = normalized.lastIndexOf(marker);
+  if (at >= 0) return normalized.slice(at + marker.length);
+  if (reactRoot) {
+    const rel = path.relative(reactRoot, upstream);
+    if (rel !== '' && !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`)) {
+      const posixRel = rel.split(path.sep).join('/');
+      return posixRel.startsWith('node_modules/') ? posixRel.slice('node_modules/'.length) : posixRel;
+    }
   }
+  const pkg = moduleName.split('/')[0];
+  return `${pkg}/cjs/${path.basename(upstream)}`;
+}
+
+function walkFiles(dir: string, realRoot: string, prefix = ''): string[] {
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
   const found: string[] = [];
   for (const entry of entries.sort((a, b) => cmpCodePoints(a.name, b.name))) {
     // 与安装器的拷贝同一条口径：缓存目录与系统垃圾文件不搬（它们不是内容）
     if (entry.name === '__pycache__' || entry.name.startsWith('.')) continue;
     const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
-    if (entry.isDirectory()) found.push(...walkFiles(path.join(dir, entry.name), rel));
+    const full = path.join(dir, entry.name);
+    if (entry.isSymbolicLink() || !isWithin(realRoot, fs.realpathSync(full))) {
+      throw new ExportPlanError('assets 素材含链接或越界：' + full);
+    }
+    if (entry.isDirectory()) found.push(...walkFiles(full, realRoot, rel));
     else if (entry.isFile()) found.push(rel);
   }
   return found;
@@ -174,14 +193,18 @@ function fieldHasMath(value: unknown, field: string): boolean {
  */
 export function planExport(options: PlanExportOptions): ExportPlan {
   const now = options.now ?? ((): Date => new Date());
-  const workspace = path.resolve(options.workspace);
+  const resolvedWorkspace = resolveWorkspacePaths(options.workspace);
+  if (!resolvedWorkspace) {
+    throw new ExportPlanError(`学习工作区的 .learning 或 subjects 含符号链接或非法路径：${path.resolve(options.workspace)}`);
+  }
+  const workspace = resolvedWorkspace.root;
   const clientFile = options.clientFile ?? clientSourceFile();
   if (!fs.existsSync(clientFile)) {
     throw new ExportPlanError(`${clientFile} 不在：导出的页面就是阅读端本体，缺了它没有可搬的渲染代码`);
   }
   const clientText = fs.readFileSync(clientFile, 'utf8');
 
-  // 整份快照与 DSH 里那份逐字段相同——只有 `workspace` 一项被抹掉（见下）。
+  // 整份快照保留阅读端字段——只有 `workspace` 一项被抹掉（见下）。
   const library = readLibrary({ workspace }) as {
     workspace?: unknown;
     subjects?: { slug?: unknown; name?: unknown; nodes?: unknown; reference?: unknown }[];
@@ -222,9 +245,22 @@ export function planExport(options: PlanExportOptions): ExportPlan {
     }
     if (Object.keys(texts).length > 0) reference[slug] = texts;
 
-    const subjectDir = path.join(workspace, '.learning', 'subjects', slug);
+    const subjectDir = path.join(resolvedWorkspace.subjectsDir, slug);
+    if (!isDirectPath(workspace, subjectDir)) {
+      throw new ExportPlanError('科目目录含符号链接或非法路径：' + subjectDir);
+    }
     const assetsRoot = path.join(subjectDir, ASSETS_DIR);
-    const assetFiles = walkFiles(assetsRoot);
+    const stat = fs.lstatSync(assetsRoot, { throwIfNoEntry: false });
+    if (stat && !stat.isDirectory()) throw new ExportPlanError('assets 必须是普通目录：' + assetsRoot);
+    if (stat && !isDirectPath(workspace, assetsRoot)) {
+      throw new ExportPlanError('assets 越出科目目录：' + assetsRoot);
+    }
+    const realSubject = fs.realpathSync(subjectDir);
+    const realAssets = stat ? fs.realpathSync(assetsRoot) : null;
+    if (realAssets && (!isWithin(realSubject, realAssets) || !isWithin(workspace, realAssets))) {
+      throw new ExportPlanError('assets 越出科目目录：' + assetsRoot);
+    }
+    const assetFiles = realAssets ? walkFiles(assetsRoot, realAssets) : [];
     for (const rel of assetFiles) {
       const from = path.join(assetsRoot, rel);
       products.push({
@@ -232,6 +268,7 @@ export function planExport(options: PlanExportOptions): ExportPlan {
         path: assetProductPath(slug, `${ASSETS_DIR}/${rel}`),
         role: 'asset',
         from,
+        sourceRoot: realAssets!,
         bytes: fs.statSync(from).size,
       });
     }
@@ -257,7 +294,7 @@ export function planExport(options: PlanExportOptions): ExportPlan {
       path: file,
       module: moduleName,
       // 包内相对路径（不含机器路径）：`react/cjs/react.production.js` 这种
-      upstream: upstream.split(`${path.sep}node_modules${path.sep}`).pop()!.split(path.sep).join('/'),
+      upstream: upstreamPackagePath(upstream, options.react.root, moduleName),
       version: options.react.version,
       sha256: sha256(body),
     });
@@ -355,11 +392,4 @@ export function planExport(options: PlanExportOptions): ExportPlan {
     + (withMath ? `KaTeX ${KATEX_VERSION} 随包）` : '这份快照里没有数学式，不带 KaTeX）');
 
   return { products, manifest, summary };
-}
-
-/** 供调用方复用：产物里那些「拿得出来的清单」（不含二进制）。 */
-export function textProducts(plan: ExportPlan): { path: string; role: ProductRole; text: string }[] {
-  return plan.products
-    .filter((product) => typeof product.text === 'string')
-    .map((product) => ({ path: product.path, role: product.role, text: product.text as string }));
 }

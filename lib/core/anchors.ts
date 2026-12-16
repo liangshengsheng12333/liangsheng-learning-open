@@ -28,6 +28,7 @@ import {
   FormatProblems, cmpCodePoints, parseBlocks, pyIsSpace, pyStrip,
   type LessonCtx,
 } from './format.ts';
+import { indexJson } from './jsonpos.ts';
 
 /** 四态。`stale` / `ambiguous` / `missing` 定义见 content-format.md §3.5。 */
 export type AnchorResolution = 'resolved' | 'stale' | 'ambiguous' | 'missing';
@@ -211,66 +212,25 @@ export function normalizeAnchor(text: string): string {
 }
 
 /**
- * 从题库 JSON 的**原文**里取每个键的行号。
- *
- * 为什么不用 Python 那边的 `line_of(text, needle)`：那是**文本搜索**，实测会把题面里
- * 恰好等于键名的文字当成键的位置（报第 4 行，键其实在第 7 行）。这里扫 JSON 原文，
- * 只在**对象键的位置**（`{` 或 `,` 之后、字符串、再冒号）记行号，所以给的是真行号。
- *
- * 键在 JSON 里可能出现多次（字符串值里也有同名文本），同一个键取**第一次作为键**的位置；
- * 找不到的键回 1（与 Python 的兜底一致）。
+ * 从题库 JSON 的**原文**里取每个顶层锚点键的行号（复用 `lib/core/jsonpos.ts` 的 `indexJson`）。
+ * 仅记录顶层对象键的真实位置，避免数组元素或嵌套字段误报行号；无法解析时返回空 Map（调用方回退第 1 行）。
  */
 export function poolKeyLines(raw: string): Map<string, number> {
   const lines = new Map<string, number>();
-  let line = 1;
-  let index = 0;
-  let inString = false;
-  let escaped = false;
-  let afterOpen = true;          // `{` 或 `,` 之后（允许空白），可能是键
-  let stringStart = -1;
-  let stringLine = 1;
-  let expectColon = false;       // 刚读完一个字符串，且它在键的位置上
-  while (index < raw.length) {
-    const char = raw[index];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (char === '\\') escaped = true;
-      else if (char === '"') {
-        inString = false;
-        if (expectColon) {
-          const key = decodeJsonString(raw.slice(stringStart, index + 1));
-          if (key !== null && !lines.has(key)) lines.set(key, stringLine);
-        }
-      }
-      if (char === '\n') line += 1;
-      index += 1;
-      continue;
-    }
-    if (char === '"') {
-      inString = true;
-      stringStart = index;
-      stringLine = line;
-      expectColon = afterOpen;
-      index += 1;
-      continue;
-    }
-    if (char === '\n') line += 1;
-    if (char === '{' || char === ',') { afterOpen = true; expectColon = false; index += 1; continue; }
-    if (char === ':' || char === '[') { afterOpen = false; expectColon = false; index += 1; continue; }
-    if (!/\s/.test(char)) { afterOpen = false; expectColon = false; }
-    index += 1;
+  let parsed: unknown;
+  let index;
+  try {
+    parsed = JSON.parse(raw);
+    index = indexJson(raw);
+  } catch {
+    return lines;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return lines;
+  for (const key of Object.keys(parsed as Record<string, unknown>)) {
+    const hit = index.at([key]);
+    if (hit.exact) lines.set(key, hit.line);
   }
   return lines;
-}
-
-/** JSON 字符串字面量（含引号）→ 解码后的值；解不出回 null。 */
-function decodeJsonString(literal: string): string | null {
-  try {
-    const value = JSON.parse(literal);
-    return typeof value === 'string' ? value : null;
-  } catch {
-    return null;
-  }
 }
 
 /**

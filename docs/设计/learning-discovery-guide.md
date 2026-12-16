@@ -1,8 +1,6 @@
 # 学习方向探索：从源码试用与使用指南
 
-这个功能帮助你先选学习方向，再接回 StudyMate 原有的建课和上课流程。日常使用不需要本页——按 [README 的快速开始](../../README.md#快速开始) 装好以后，在学习对话里说「我不知道学什么，帮我选方向」就会进入探索。
-
-本页是给**想从源码试用或改这个功能**的人看的：怎么把当前源码装进一个独立的 DSH 配置，不碰你平时用的学习环境。
+本功能帮助你先选学习方向，再接回建课和上课流程。日常使用请按 [安装说明](../使用/安装.md) 装好后，在学习对话里说「我不知道学什么，帮我选方向」。
 
 源码就是本仓库：
 
@@ -10,56 +8,9 @@
 git clone https://github.com/Miaotofu01/Study-Mate.git
 ```
 
-下文用 `Study-Mate-src` 指代你克隆下来（或已有的）源码目录，按实际位置替换。
+## 1. 用当前源码试用
 
-## 1. 用当前源码装一个独立试用环境
-
-准备 Node.js（支持范围见 `package.json` 的 `engines`）、DSH 0.1.5-rc.2 或更新版本、Python 3.9+ 和 PyYAML。DSH 还需要可用的模型配置；使用新版 DSH 时，请按它的要求准备 `pnpm`。先在 PowerShell 检查：
-
-```powershell
-node --version
-dsh --version
-pnpm --version
-py -3 -c "import sys, yaml; print(sys.version); print(yaml.__version__)"
-```
-
-如果没有 `py`，用本机的 `python` 替代。缺少 PyYAML 时，用对应解释器安装：`py -3 -m pip install PyYAML`。没有 DSH 时，可运行 `npm install -g @deepseek-ai/dsh@latest` 安装提供 `dsh` 命令的[官方 CLI 包](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/package.json)；缺少 `pnpm` 时运行 `npm install -g pnpm`。安装完成后重新检查命令能否运行。模型和界面配置可查 [DSH 官方指南](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/index.zh.md)，StudyMate 安装背景见 [安装说明](../使用/安装.md)。
-
-**这一步是为了试用当前源码。** 已经按 README 用 `npx` 装好的同学可以跳过：那种安装方式用的是已发布的包，源码改动不会自动生效；若已有原生 StudyMate 插件，它在 DSH 启动时可能重新安装自己的版本，覆盖刚装好的本地技能。因此下面用**独立的 DSH 配置目录和学习工作区**，避免与你平时的学习环境混用。
-
-在源码目录所在位置准备一个独立试用目录，按下面对应平台的写法执行。`Study-Mate-src` 换成你的源码目录，两个试用路径也换成你自己的。
-
-macOS / Linux：
-
-```sh
-cd Study-Mate-src
-git branch --show-current                 # 确认在你要试的分支上
-test -f skills/roles/learning-discovery/SKILL.md && echo OK
-DSH_HOME="$PWD/../discovery-dsh" LEARN_WORKSPACE="$PWD/../discovery-workspace" \
-  node bin/studymate.mjs install --profile web --workspace "$PWD/../discovery-workspace"
-dsh web
-```
-
-Windows PowerShell：
-
-```powershell
-Set-Location 'Study-Mate-src'
-git branch --show-current                 # 确认在你要试的分支上
-Test-Path '.\.dsh\skills\learning-discovery\SKILL.md'
-$env:DSH_HOME = (Join-Path $PWD '..\discovery-dsh')
-$env:LEARN_WORKSPACE = (Join-Path $PWD '..\discovery-workspace')
-node .\bin\studymate.mjs install --profile web --workspace $env:LEARN_WORKSPACE
-if ($LASTEXITCODE -ne 0) { throw '安装未完成，请先处理上方错误。' }
-dsh web
-```
-
-安装器把**当前本地源码**的技能复制到 `<DSH_HOME>/studymate/engine`，并按平台生成命令与路径。它会创建配置及空学习目录；这属于安装准备，不代表已经建课。这里无需运行 `npm install`，也无需构建 StudyMate。
-
-**只用桌面端（DeepSeek Harness Desktop）时**：`--profile web` 换成 `--profile desktop`，`dsh web` 换成「完全退出桌面端后重新打开」，不必安装官方 CLI——安装器会用桌面端自带的 dsh。独立试用目录要先让桌面端自己初始化：在该终端里设好 `DSH_HOME` 再启动一次桌面端，然后运行安装命令。
-
-首次使用这个独立 DSH 环境时，按 DSH 界面提示完成模型配置。打开它给出的网页，新建会话，选择「学习模式」。若另一个 DSH 已占用启动端口，先停止那个服务，再重试。
-
-日后启动试用环境，先用同样的方式设置 `DSH_HOME` 与 `LEARN_WORKSPACE`，再运行 `dsh web`。本地源码更新后，停止试用 DSH，重新执行本地安装命令，然后重启并新建会话。安装器使用源码的副本，单纯修改仓库不会自动更新已安装技能。
+在仓库根目录运行 `npm run build:antigravity`，按 [Antigravity 使用说明](../使用/Antigravity.md) 导入插件或安装双入口。新开学习对话，明确指定独立的试用工作区，避免和日常进度混用。修改源码后需要重新构建和导入。
 
 ## 2. 开始探索
 
@@ -118,8 +69,8 @@ dsh web
 
 ## 6. 数据边界与当前限制
 
-确认建课前，探索只维护会话中的答案：不创建科目、不写独立探索档案或 `MEMORY.yaml`、不改学习进度与掌握度，也不做知识测验。DSH 本身可能保存对话历史，这不等于 StudyMate 建立了学习档案。共享记忆的更新不走确认这一步——该留的做法与事实由干活的人在收尾时直接追加进「积累」（口径见 `record-keeping` 的「共享记忆」节）；自述与暂定建议不自动成为能力证据。
+确认建课前，探索只维护会话中的答案：不创建科目、不写独立探索档案或 `MEMORY.yaml`、不改学习进度与掌握度，也不做知识测验。宿主可能保存对话历史，这不等于 StudyMate 建立了学习档案。共享记忆的更新不走确认这一步——该留的做法与事实由干活的人在收尾时直接追加进「积累」（口径见 `record-keeping` 的「共享记忆」节）；自述与暂定建议不自动成为能力证据。
 
-已在 DSH 0.1.5-rc.3／DeepSeek 的隔离环境执行多轮对话，并实际完成建课到首课渲染；观察到的确认前阶段没有学习文件写入。**这仍是待完善的开发版本**：模型偶尔在信息足够后继续补问、把未知写成确定事实、输出过长报告，精确八问边界尚未在完整 DSH 对话中触达。上文描述的是协议要求，不能理解为所有模型都会稳定遵守。若遇到问题，请保留对话片段和相关文件变化；不要把暂定建议当成已验证的能力结论。
+历史试验曾在 DSH 0.1.5-rc.3／DeepSeek 的隔离环境执行多轮对话，并实际完成建课到首课渲染；观察到的确认前阶段没有学习文件写入。**这仍是待完善的开发版本**：模型偶尔在信息足够后继续补问、把未知写成确定事实、输出过长报告，精确八问边界尚未在完整 DSH 对话中触达。上文描述的是协议要求，不能理解为所有模型都会稳定遵守。若遇到问题，请保留对话片段和相关文件变化；不要把暂定建议当成已验证的能力结论。
 
 具体检查范围见 [验收记录](learning-discovery-validation.md)，日常学习操作见 [使用说明](../使用/使用说明.md)。

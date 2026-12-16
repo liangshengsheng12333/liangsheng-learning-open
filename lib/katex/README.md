@@ -21,14 +21,12 @@ KaTeX 缺了只是降级**。
 ## 谁在读它（别在两处各写一份路径）
 
 - `lib/util/math.ts`——dist 的清单、精确 MIME、边界判据（复用 `lib/util/paths.ts` 那一份）；
-- `lib/routes/math-route.ts`——Host 半把这份 dist 投送给浏览器（`/api/studymate/math/…`，精确路由）；
 - `lib/export/plan.ts`——导出时把同一批字节搬进产物：JS 走 `vendorFile()` 包壳 +
   `third_party` 哈希，CSS 与字体落 `assets/katex/`（落别处会被泄漏守卫按路径前缀判红，
   实测见 #91 的勘察）。
 
 **CSS 与 `fonts/` 的相对位置不能改**：CSS 里的 `url(fonts/…)` 相对**样式表自己的 URL** 解析
-（不是相对文档）。所以投送这条 CSS 的地方（宿主路由的 `/api/studymate/math/`、导出产物的
-`assets/katex/`）都必须让 `fonts/` 与它同级——`file://` 下这条已被实测验证过。
+（不是相对文档）。离线产物中 `assets/katex/` 下的样式表必须与 `fonts/` 目录同级，才能通过 `file://` 加载字体。
 
 ## 更新步骤
 

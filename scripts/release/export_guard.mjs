@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { runExport } from '../../lib/export/run.ts';
 import { checkExport, readExportDir } from '../../lib/export/guard.ts';
 import { resolveReact } from '../../lib/export/react.ts';
+import { removeTreeSync } from '../../lib/util/fs-remove.mjs';
 import { addSecondSubject, fakeReactRoot, writeExportWorkspace } from '../tests/fixtures/export_workspace.mjs';
 
 /**
@@ -44,15 +45,16 @@ export async function exportGuardRun(options = {}) {
   fs.mkdirSync(workspace, { recursive: true });
   writeExportWorkspace(workspace);
   addSecondSubject(workspace);
+  const reactRoot = fakeReactRoot(root);
   const react = resolveReact({
-    env: { ...process.env, STUDYMATE_REACT_DIR: fakeReactRoot(root) },
+    env: { ...process.env, STUDYMATE_REACT_DIR: reactRoot },
     probeGlobal: false,
   });
   try {
     const outcome = await runExport({ workspace, react });
     if (typeof options.inject === 'function') options.inject(outcome.out);
     const { files, manifest } = readExportDir(outcome.out);
-    const report = checkExport(files, manifest, { machinePaths: [workspace, outcome.out] });
+    const report = checkExport(files, manifest, { machinePaths: [workspace, outcome.out, reactRoot] });
     return {
       ok: report.violations.length === 0 && report.manifestProblems.length === 0,
       out: outcome.out,
@@ -63,7 +65,7 @@ export async function exportGuardRun(options = {}) {
       react: outcome.react,
     };
   } finally {
-    if (!keep) fs.rmSync(root, { recursive: true, force: true });
+    if (!keep) removeTreeSync(root);
   }
 }
 

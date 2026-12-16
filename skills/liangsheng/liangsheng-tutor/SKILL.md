@@ -1,6 +1,6 @@
 ---
 name: liangsheng-tutor
-description: "凉笙学习专场带学讲师（1 窗 1 课/切片）：仅当用户调用 /liangsheng-tutor、传入 handoffs/dispatch-*.md 或携带 handoffs/*-checkpoint.md 续学时触发。覆盖全课型带学；不用于新建科目、编委建课、改正式档案、归档入账或普通编程开发。"
+description: "凉笙学习专场带学讲师（1 窗 1 课/切片）：仅当用户调用 /liangsheng-tutor、传入 handoffs/dispatch-*.md 开课 或携带 handoffs/*-checkpoint.md 续学时触发。覆盖全课型带学；不用于新建科目、编委建课、改正式档案、检查交接、归档入账、同步或普通编程开发。"
 ---
 
 # 凉笙学习 · 单模块专场带学讲师 (`liangsheng-tutor`)
@@ -61,6 +61,6 @@ description: "凉笙学习专场带学讲师（1 窗 1 课/切片）：仅当用
 
 ### 5. 沙箱交接与断点结转
 
-- **落盘命名与防覆写**：仅写入 `<subject_path>/handoffs/`——通关终稿 `<NNNN>-<node_id>-<part>-handoff.md`；中途离机 `<NNNN>-<node_id>-<part>-checkpoint.md`（同切片二次离机改写 `-r2-checkpoint.md` 或附时间戳，严禁直接覆盖旧断点）。
-- **断点结转硬规则**：从 `*-checkpoint.md` 续学完成或再次离机时，必须把前序断点里的未入账错因与运行/作答证据完整结转进新终稿或新断点，且保持 `handoff_batch`、`part`、`total_parts` 与派单卡一致。
+- **落盘命名与防覆写**：仅写入 `<subject_path>/handoffs/`——通关终稿 `<NNNN>-<node_id>-<part>-handoff.md`；中途离机 `<NNNN>-<node_id>-<part>-checkpoint.md`（同切片二次离机改写 `-r2-checkpoint.md` 或将时间戳置于 `-checkpoint.md` **之前**，如 `-20261216-checkpoint.md`，严禁写成 `-checkpoint-20261216.md` 致触发校验阻断，亦严禁覆盖旧断点）。
+- **断点结转硬规则**：写断点时在 frontmatter 同步填简明 `mistakes`/`evidence` 列表并保留正文详情；从 `*-checkpoint.md` 续学完成或再次离机时，必须把前序断点里的未入账错因与运行/作答证据完整结转进新终稿或新断点，且保持 `handoff_batch`、`part`、`total_parts` 与派单卡一致。
 - **何时读取 [references/handoff-template.md](references/handoff-template.md)**：到达切片通关、中途离机或同日实验需以 `needs_delayed_recheck` 退场时，**先读该参考文件**，按完整 YAML frontmatter 与错题字段规范落盘；写盘后以绑定讲师声线输出精简交接摘要与文件路径，提醒带回 `/liangsheng-learning` 完成归档。

@@ -1,24 +1,14 @@
 /* ─────────────────────────────────────────────────────────────────────────
    StudyMate · 导出域 —— 无头宿主的命令行入口（`studymate export`）
 
-   为什么要有它：Antigravity / Codex·ChatGPT Work 里没有阅读端，学生的阅读体验**全靠导出**
-   （ADR-0003 / 目标态规格 §2.3）。那两条路径上跑的是 Node，所以导出要有一个**没有参数也能跑**
-   的命令：工作区按 `--workspace` → `$LEARN_WORKSPACE` → `~/.dsh/studymate-config.yaml` 的顺序
-   定位（与安装器写的是同一份配置），落点默认 `<工作区>/export/`。
-
-   **默认导出**就体现在「没有参数也能跑」这一条上：无头侧课完跑一次 `studymate export` 即可，
-   再来一课再跑一次（覆盖同名文件，幂等）。DSH 侧**不主动导出**——那边由学生说「导出一份能
-   离线看的」才跑（工具 `studymate_export`）。
+   工作区按命令行、环境变量、当前目录、默认学习库的顺序定位，默认输出到工作区下的 export/。
 
    取消：Ctrl-C 打进一个 abort 信号，导出按「一个文件」的粒度停下并**如实报出保留了哪些**；
    半成品目录没有入口 `index.html`，一眼能认出（见 run.ts）。
    ───────────────────────────────────────────────────────────────────────── */
 
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-
-import { resolveWorkspace } from '../data/workspace.ts';
+import { locateWorkspace } from '../data/workspace.ts';
 import { OUT_DIR_NAME } from './page.ts';
 import { runExport, ExportCancelledError } from './run.ts';
 import type { ExportOutcome } from './run.ts';
@@ -40,60 +30,6 @@ export interface ExportCliOptions {
   cwd?: string;
   /** 外部取消信号（bin 里由 SIGINT 触发）；给了就不自己装 SIGINT。 */
   signal?: AbortSignal;
-}
-
-export class WorkspaceMissingError extends Error {
-  readonly code = 'EXPORT_NO_WORKSPACE';
-  /** 按顺序找过哪些地方（诊断用）。 */
-  readonly tried: readonly string[];
-  constructor(tried: readonly string[]) {
-    super('[EXPORT_NO_WORKSPACE] 没找到学习工作区。按这个顺序找过：'
-      + `${tried.join(' → ')}。用 --workspace <目录> 指一个，`
-      + '或设 LIANGSHENG_STUDY_WORKSPACE / STUDYMATE_WORKSPACE / LEARN_WORKSPACE，或先跑一次安装（配置写在 ~/.dsh/studymate-config.yaml）。');
-    this.name = 'WorkspaceMissingError';
-    this.tried = tried;
-  }
-}
-
-/** 一个目录像不像学习工作区：`<dir>/.learning/subjects/` 是目录。 */
-function looksLikeWorkspace(dir: string): boolean {
-  try {
-    return fs.statSync(path.join(dir, '.learning', 'subjects')).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-/** 工作区定位（见文件头）。找不到就抛一句能照着做的话。 */
-export function locateWorkspace(options: { workspace?: string; env?: NodeJS.ProcessEnv; cwd?: string } = {}): string {
-  const env = options.env ?? process.env;
-  const cwd = options.cwd ?? process.cwd();
-  const tried: string[] = [];
-  const explicit = [
-    options.workspace,
-    env.LIANGSHENG_STUDY_WORKSPACE,
-    env.STUDYMATE_WORKSPACE,
-    env.LEARN_WORKSPACE,
-  ].find((value) => typeof value === 'string' && value.trim() !== '');
-  if (explicit) {
-    tried.push(`指定的工作区（${explicit}）`);
-    const resolved = path.resolve(cwd, explicit);
-    if (!looksLikeWorkspace(resolved)) {
-      throw new Error(`[EXPORT_NO_WORKSPACE] ${resolved} 不像学习工作区（里面没有 .learning/subjects/）。`);
-    }
-    return resolved;
-  }
-  tried.push('$DSH_HOME/studymate-config.yaml 的 workspace');
-  const configured = resolveWorkspace();
-  if (configured && looksLikeWorkspace(configured)) return configured;
-  tried.push(`当前目录（${cwd}）`);
-  if (looksLikeWorkspace(cwd)) return cwd;
-  if (!env.DSH_HOME) {
-    const defaultWorkspace = path.join(os.homedir(), 'StudyMate');
-    tried.push(`默认工作区（${defaultWorkspace}）`);
-    if (looksLikeWorkspace(defaultWorkspace)) return path.resolve(defaultWorkspace);
-  }
-  throw new WorkspaceMissingError(tried);
 }
 
 function fmtBytes(bytes: number): string {
@@ -185,4 +121,5 @@ export async function exportCommand(options: ExportCliOptions = {}, io: ExportCl
   }
 }
 
+export { locateWorkspace, WorkspaceMissingError } from '../data/workspace.ts';
 export { fmtBytes };

@@ -14,11 +14,13 @@
    不算复习队列——那三件事在目标态里已经删了，别顺手加回来。
    ───────────────────────────────────────────────────────────────────────── */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { isDirectPath, resolveWorkspacePaths, workspaceKeyOf } from '../util/paths.ts';
 import { IdempotencyLedger, checkOperationId, fingerprintOf, OPERATION_ID_MAX } from '../core/fence.ts';
+import { cmpCodePoints } from '../core/format.ts';
 import { errorBody } from './route-envelope.ts';
 import type { RouteErrorEnvelope } from './route-envelope.ts';
 
@@ -43,7 +45,7 @@ export interface AttemptEntry {
    *
    * 这里刻意是 `unknown` 而不是某个具体类型：作答数据是**派生记录**（ADR-0007），不该为了
    * 记一次运行就去 import 实验域的模块（那是 Host 数据层反向依赖一个子系统）。形状的口径在
-   * `schemas/attempts.schema.json`，产出方在 `lib/lab/tools.ts`。
+   * `schemas/attempts.schema.json`。
    * **通过与否不在里面**：只有退出码、时长、stdout/stderr 原文这些事实。
    */
   跑?: unknown;
@@ -81,7 +83,7 @@ export interface AttemptsRead {
   file: string;
 }
 
-/** 拒绝写入：HTTP 语义由调用方（`bin/dsh-plugin.ts` 一类）映射成状态码。
+/** 拒绝写入：HTTP 语义由调用方映射成状态码。
  *  形状就是阅读端路由的唯一错误信封（`lib/data/route-envelope.ts`）：`error` 是
  *  `{ code, message }` 而不是一个字符串——客户端既要按码分支、也要取那句话给人看。 */
 export interface AttemptsRefusal extends RouteErrorEnvelope {
@@ -142,7 +144,11 @@ function readTextIfPresent(file: string): string | null {
 function subjectDirOf(workspace: unknown, subject: unknown): string | null {
   if (typeof workspace !== 'string' || !workspace) return null;
   if (typeof subject !== 'string' || !subject || subject.includes('/') || subject.includes('\\') || subject.includes('..')) return null;
-  return path.resolve(workspace, '.learning', 'subjects', subject);
+  if (subject === '.' || /:|[. ]$/.test(subject)) return null;
+  const resolved = resolveWorkspacePaths(workspace);
+  if (!resolved) return null;
+  const dir = path.join(resolved.subjectsDir, subject);
+  return isDirectPath(resolved.root, dir) ? dir : null;
 }
 
 /**
@@ -153,25 +159,43 @@ function isValidNodeId(node: unknown): node is string {
   return typeof node === 'string' && NODE_ID_RE.test(node);
 }
 
-/**
- * 课件的编号前缀（`<NNNN>`，四位数字）。课件文件名是 `<NNNN>-<节点id>.md`，作答数据与它
- * **同名不同后缀**，所以编号只能从课件文件名上取——节点 id 里没有编号，凭空造一个就会错位。
- */
-function lessonNumberOf(lessonsDir: string, nodeId: string): string | null {
-  let entries;
+/** 精确匹配课件文件名 `<序号>-<节点id>.md`，避免 `intro-basics` 与 `basics` 后缀碰撞。 */
+export function matchLessonFile(fileName: string, nodeId: string, fourDigits = false): { file: string; number: string } | null {
+  const match = (fourDigits ? /^(\d{4})-(.+)\.md$/ : /^(\d+)-(.+)\.md$/).exec(fileName);
+  if (!match || match[2] !== nodeId) return null;
+  return { file: fileName, number: match[1] };
+}
+
+/** 在 `lessonsDir` 中按码位顺序找与 `nodeId` 精确匹配的第一个课件文件及其序号。 */
+export function findLessonFile(
+  lessonsDir: string,
+  nodeId: string,
+  options: { fourDigits?: boolean } = {},
+): { file: string; number: string } | null {
+  let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(lessonsDir, { withFileTypes: true });
   } catch {
     return null;
   }
   const names = entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.md') && entry.name.slice(0, -3).endsWith('-' + nodeId))
+    .filter((entry) => entry.isFile())
     .map((entry) => entry.name)
-    .sort();
-  const first = names[0];
-  if (first === undefined) return null;
-  const match = /^(\d{4})/.exec(first);
-  return match ? match[1] : null;
+    .sort(cmpCodePoints);
+  const fourDigits = options.fourDigits === true;
+  for (const name of names) {
+    const matched = matchLessonFile(name, nodeId, fourDigits);
+    if (matched !== null) return matched;
+  }
+  return null;
+}
+
+/**
+ * 课件的编号前缀（`<NNNN>`，四位数字）。课件文件名是 `<NNNN>-<节点id>.md`，作答数据与它
+ * **同名不同后缀**，所以编号只能从课件文件名上取——节点 id 里没有编号，凭空造一个就会错位。
+ */
+function lessonNumberOf(lessonsDir: string, nodeId: string): string | null {
+  return findLessonFile(lessonsDir, nodeId, { fourDigits: true })?.number ?? null;
 }
 
 /** 作答数据文件名：`<NNNN>-<节点id>.json`。 */
@@ -201,6 +225,15 @@ function emptyVersion(file: string): string {
 
 /* ── 读取 ──────────────────────────────────────────────────────────────── */
 
+/** 把 null 原型映射按安全自有数据属性拷回普通对象（防 `__proto__` 污染，同时保持与 JSON.parse 相同的原型）。 */
+function toPlainRecord<T>(source: Record<string, T>): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const [key, value] of Object.entries(source)) {
+    Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true });
+  }
+  return out;
+}
+
 /** 一份读进来的对象 → `AttemptsData`；形状不对（顶层不是对象）返回 null。 */
 function toAttemptsData(value: unknown, nodeId: string, lessonName: string): AttemptsData | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
@@ -208,7 +241,7 @@ function toAttemptsData(value: unknown, nodeId: string, lessonName: string): Att
   const questions = typeof raw['题'] === 'object' && raw['题'] !== null && !Array.isArray(raw['题'])
     ? raw['题'] as Record<string, unknown>
     : {};
-  const out: Record<string, QuestionAttempts> = {};
+  const out: Record<string, QuestionAttempts> = Object.create(null);
   for (const [id, entry] of Object.entries(questions)) {
     if (typeof entry !== 'object' || entry === null) continue;
     const item = entry as Record<string, unknown>;
@@ -230,7 +263,7 @@ function toAttemptsData(value: unknown, nodeId: string, lessonName: string): Att
     课件: typeof raw['课件'] === 'string' ? raw['课件'] : lessonName,
     幂等键: typeof raw['幂等键'] === 'string' ? raw['幂等键'] : undefined,
     最后写入: typeof raw['最后写入'] === 'string' ? raw['最后写入'] : '',
-    题: out,
+    题: toPlainRecord(out),
   };
 }
 
@@ -252,6 +285,10 @@ function normalizeEntry(value: Record<string, unknown>): AttemptEntry {
 }
 
 /** 一次读盘：文本 + 解析后的数据 + 版本号。三个出口共用，栅栏才不会自己抖。 */
+function safeAttemptsPath(subjectDir: string, node: string, number: string): boolean {
+  return isDirectPath(subjectDir, path.join(subjectDir, 'attempts', attemptsFileName(number, node)));
+}
+
 function loadAttempts(subjectDir: string, node: string, number: string, lessonName: string):
   { text: string | null; data: AttemptsData | null; version: string; file: string } {
   const file = path.join(subjectDir, 'attempts', attemptsFileName(number, node));
@@ -278,7 +315,7 @@ export function readAttempts({ workspace, subject, node }:
   const subjectDir = subjectDirOf(workspace, subject);
   if (subjectDir === null || !isValidNodeId(node)) return null;
   const number = lessonNumberOf(path.join(subjectDir, 'lessons'), node);
-  if (number === null) return null;
+  if (number === null || !safeAttemptsPath(subjectDir, node, number)) return null;
   const loaded = loadAttempts(subjectDir, node, number, `${number}-${node}.md`);
   if (loaded.data === null) return null;
   return { data: loaded.data, version: loaded.version, file: loaded.file };
@@ -290,7 +327,7 @@ export function attemptsVersion({ workspace, subject, node }:
   const subjectDir = subjectDirOf(workspace, subject);
   if (subjectDir === null || !isValidNodeId(node)) return '';
   const number = lessonNumberOf(path.join(subjectDir, 'lessons'), node);
-  if (number === null) return '';
+  if (number === null || !safeAttemptsPath(subjectDir, node, number)) return '';
   return loadAttempts(subjectDir, node, number, `${number}-${node}.md`).version;
 }
 
@@ -317,7 +354,7 @@ export interface AttemptInput {
   预测?: unknown;
   /**
    * 代跑的事实（#77）。**原样收**：这一层的职责是把学生那边与 Host 那边交上来的东西落进
-   * 作答数据，不是重新判一遍它——`lib/lab/tools.ts` 已经把形状钉在自己的输出契约里了。
+   * 作答数据，不是重新判一遍它——字段形状遵循统一输出契约。
    */
   跑?: unknown;
 }
@@ -400,6 +437,9 @@ export function writeAttempts({ workspace, subject, node, questions, expectedVer
       '缺少 expectedVersion：先读一次 payload 拿到该节点的作答版本号再写（没有它挡不住覆盖别人的作答）');
   }
 
+  if (!safeAttemptsPath(subjectDir, node, number)) {
+    return refusal(400, 'path-invalid', 'attempts/ 或作答文件含链接或越界');
+  }
   const dir = path.join(subjectDir, 'attempts');
   const lessonName = `${number}-${node}.md`;
   const at = toIso(now);
@@ -409,15 +449,17 @@ export function writeAttempts({ workspace, subject, node, questions, expectedVer
   // 指纹带上 `预测` 与 `跑`：同一道题的两次代跑（第二次的输出不一样）必须被认成**两次不同的
   // 作答**，否则同一个 operationId 重放会把第二条真实输出当成「重复提交」丢掉。
   // `跑` 用 JSON 原文进指纹（键序由产出方固定），够稳。
+  const workspaceKey = workspaceKeyOf(subjectDir);
+  const ledgerKey = JSON.stringify([workspaceKey, opId]);
   const fingerprint = fingerprintOf([
-    String(subject), node, lessonName,
+    workspaceKey, String(subject), node, lessonName,
     ...normalized.map(([id, entry]) => `${id}\u0001${entry.选 ?? ''}\u0001${entry.对}\u0001${entry.自评 ?? ''}`
       + `\u0001${entry.错因 ?? ''}\u0001${entry.预测 ?? ''}\u0001${entry.跑 === undefined ? '' : JSON.stringify(entry.跑)}`),
   ]);
 
   // 幂等回放放在版本校验**之前**：第一次写成功之后版本号已经变了，重试带回来的
   // expectedVersion 必然是旧的，先校版本就会把一次正常的重试误判成冲突。
-  const lookup = LEDGER.lookup(opId, fingerprint);
+  const lookup = LEDGER.lookup(ledgerKey, fingerprint);
   if (lookup.kind === 'replay') return lookup.response;
   if (lookup.kind === 'conflict') {
     return conflict('operation-id-conflict',
@@ -433,36 +475,48 @@ export function writeAttempts({ workspace, subject, node, questions, expectedVer
       subjectDir, node, number, lessonName);
   }
 
-  const next: AttemptsData = current.data ?? {
-    节点: node, 课件: lessonName, 最后写入: '', 题: {},
-  };
+  const mergedQuestions: Record<string, QuestionAttempts> = Object.create(null);
+  if (current.data !== null) {
+    for (const [id, entry] of Object.entries(current.data.题)) mergedQuestions[id] = entry;
+  }
   for (const [id, entry] of normalized) {
-    const existing = next.题[id];
+    const existing = Object.hasOwn(mergedQuestions, id) ? mergedQuestions[id] : undefined;
     const history = existing ? [...existing.作答历史] : [];
     history.push(entry);
     // 历史留最近 HISTORY_MAX 条：回顾只用得上最近几条，无界增长只会让文件越来越难读
-    next.题[id] = {
+    mergedQuestions[id] = {
       id,
       作答历史: history.slice(-HISTORY_MAX),
       上次结果: entry,
     };
   }
-  next.节点 = node;
-  next.课件 = lessonName;
-  next.最后写入 = at;
-  next.幂等键 = opId;
+  const next: AttemptsData = {
+    节点: node,
+    课件: lessonName,
+    幂等键: opId,
+    最后写入: at,
+    题: toPlainRecord(mergedQuestions),
+  };
 
   const body = `${JSON.stringify(next, null, JSON_INDENT)}\n`;
 
   try {
     fs.mkdirSync(dir, { recursive: true });
+    if (!safeAttemptsPath(subjectDir, node, number)) return refusal(400, 'path-invalid', '作答落点已变更');
   } catch (error) {
     return refusal(500, 'write-failed', `建不了 attempts/ 目录：${error instanceof Error ? error.message : String(error)}`);
   }
   const file = path.join(dir, attemptsFileName(number, node));
+  const temp = path.join(dir, `.${path.basename(file)}.${randomUUID()}.tmp`);
   try {
-    fs.writeFileSync(file, body, 'utf8');
+    fs.writeFileSync(temp, body, { encoding: 'utf8', flag: 'wx' });
+    fs.renameSync(temp, file);
   } catch (error) {
+    try {
+      fs.unlinkSync(temp);
+    } catch {
+      // 临时文件未生成或清理失败不掩盖原始写入错误
+    }
     return refusal(500, 'write-failed', `写不了 ${path.basename(file)}：${error instanceof Error ? error.message : String(error)}`);
   }
 
@@ -471,7 +525,7 @@ export function writeAttempts({ workspace, subject, node, questions, expectedVer
     attempts: next,
     version: versionOfText(body),
   };
-  LEDGER.remember(opId, fingerprint, response);
+  LEDGER.remember(ledgerKey, fingerprint, response);
   return response;
 }
 

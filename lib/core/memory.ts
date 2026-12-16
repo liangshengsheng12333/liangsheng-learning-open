@@ -10,7 +10,7 @@
    科目记忆**永不进入任何上下文**。这条边界不能靠提示词约定——三处取内容的消费路径（答疑开张
    注入、工作区摘要工具、图片库载荷）各自读盘，各写一遍「取哪几节」就会漂。所以分节与白名单
    只在这里定义一次，调用方只拿投影文本。第四处会点到「记忆」这个名字的消费点是监听域
-   （`lib/watch/domains.ts`）：它只按文件名认这份文件、一个字节的内容都不带（它回答「哪一片
+   文件监听层只按文件名认这份文件、一个字节的内容都不带（它回答「哪一片
    变了」，不是「取哪几节」），所以那里没有投影可用，也不该有。
 
    为什么投影是**原文照搬**而不是重新序列化：投影要能一眼对回学生自己写的那几行（他在文件里
@@ -238,7 +238,7 @@ function projectedBody(text: string): string {
 export function readMemoryFile(kind: MemoryKind, text?: string | null): MemoryFileView {
   const canonical = MEMORY_SECTIONS[kind];
   const present = typeof text === 'string';
-  const lines = present ? splitLines(text as string) : [];
+  const lines = present ? splitLines((text as string).replace(/^\ufeff/, '')) : [];
 
   const heads: number[] = [];
   for (let index = 0; index < lines.length; index += 1) {

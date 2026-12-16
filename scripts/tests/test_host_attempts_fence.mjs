@@ -1,3 +1,4 @@
+import { writeReference, referenceVersion } from '../../lib/data/reference.ts';
 /* 特征化测试：Host 半数据层 · lib/data/attempts.ts 的作答数据与写入栅栏
    ────────────────────────────────────────────────────────────────────────
    钉住四件事（验收标准逐条对应）：
@@ -382,4 +383,30 @@ test('题 id 不能是空串；一次最多 200 道题', () => {
   assert.equal(tooMany.status, 400);
   assert.equal(tooMany.error.code, 'questions-invalid');
   assert.match(tooMany.error.message, /最多写 200 道题/);
+});
+
+test('相同 operationId 在不同工作区各自落盘，作答和资料互不回放', () => {
+  const operationId = op('isolated');
+  for (const { workspace, attemptsDir, subjectDir } of [makeSubject(), makeSubject()]) {
+    assert.equal(writeAttempts(request(workspace, { operationId })).ok, true);
+    assert.equal(countFiles(attemptsDir), 1);
+    const params = { workspace, subject: SUBJECT };
+    assert.equal(writeReference({ ...params, title: '资料', markdown: '正文', operationId,
+      expectedVersion: referenceVersion(params) }).ok, true);
+    assert.equal(countFiles(path.join(subjectDir, 'reference')), 1);
+  }
+});
+
+test('作答拒绝经科目或 attempts 联接读写外部数据', () => {
+  const a = makeSubject();
+  const b = makeSubject();
+  assert.ok(writeAttempts(request(b.workspace)).ok);
+  for (const [src, dest] of [[b.attemptsDir, a.attemptsDir], [b.subjectDir, a.subjectDir]]) {
+    const params = request(a.workspace);
+    if (dest === a.subjectDir) fs.renameSync(dest, dest + '-original');
+    fs.symlinkSync(src, dest, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.equal(readAttempts(params), null);
+    assert.equal(attemptsVersion(params), '');
+    assert.equal(writeAttempts(params).ok, false);
+  }
 });

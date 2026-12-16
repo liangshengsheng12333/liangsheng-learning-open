@@ -1,17 +1,13 @@
-# 发布 npm 包和 OpenAI 插件
+# 构建、验证与发布说明
 
-发布入口在上游 StudyMate 中为 GitHub Actions 的 **Release** workflow（`release.yml`，本开源分支未附带上游 `.github` workflow 配置）。原流程只接受 `Miaotofu01/Study-Mate` 的 `main` 分支，手动选择 `patch`、`minor` 或 `major`。流程不会合并 Pull Request。
+> **当前定位（[ADR-0018](../adr/0018-脱离上游独立维护.md)、[ADR-0019](../adr/0019-退役DSH与OpenAI适配聚焦Antigravity.md)）**：本仓库已独立演进并退役 DSH 运行时与 OpenAI/Codex 插件适配，面向 **Google Antigravity** 主线维护。日常分发与更新以本地一键构建安装（`node bin/studymate.mjs build-antigravity --install`）和 `npm run build:antigravity`（产出 `dist/antigravity/studymate-antigravity.zip`）为准。
 
-一份代码、一个版本、两种分发产物：
-
-| 使用方 | 获取方式 | 发布位置 |
+| 使用方 | 获取方式 | 产物 |
 | --- | --- | --- |
-| DSH | `dsh plugin --profile <档位> add @yunmiao/studymate`（低于 0.1.7-alpha.1 或要指定工作区时用 `npx -y @yunmiao/studymate@latest install`） | npm 包 |
-| Codex / ChatGPT Work | 下载 `studymate-openai.zip`，通过客户端提供的插件导入入口安装 | 同版本 GitHub Release 附件 |
+| Google Antigravity（推荐完整双窗版） | `node bin/studymate.mjs build-antigravity --install` | 本地插件包 + 双顶层全局技能（见 [Antigravity 使用说明](Antigravity.md)） |
+| Google Antigravity（分发 ZIP） | `npm run build:antigravity` | `dist/antigravity/studymate-antigravity.zip` |
 
-**Codex / ChatGPT Work 仅支持 `v1.0.0`**：Codex / ChatGPT Work 这一侧的支持范围停在 `v1.0.0`（见 [Codex 与 ChatGPT](Codex与ChatGPT.md)），Release 每个版本仍会构建 `studymate-openai.zip`，但 1.1.0 起不保证在该侧可用；Google Antigravity 由本仓库 `2.x` 主线与本地 `studymate build-antigravity` 持续支持（见 [Antigravity](Antigravity.md)）。
-
-无需另外申请 npm 包名。ZIP 内的插件 manifest 版本在构建时跟随 `package.json`；不要手动提前递增版本或添加本次正式发布的 changelog，Release 流程会生成它们。
+ZIP 内的插件 manifest 版本在构建时跟随 `package.json`；如触发自动化发布流程（上游 `release.yml`，本开源分支未附带上游 `.github` workflow 配置），不要手动提前递增版本或手改 `CHANGELOG.md`，流程会按 Conventional Commits 自动生成。
 
 ## 首次配置
 
@@ -33,15 +29,15 @@ GitHub 发布 job 引用 `npm` environment，不要求设置审批人。仓库�
 
 1. 将希望发布的修改按正常方式合入 `main`。
 2. 打开 **Actions → Release → Run workflow**，分支选择 `main`，选择版本增量。例如 `0.1.1` 选择 `patch` 会得到 `0.1.2`。
-3. 等待检查和发布完成。任务摘要会给出 npm 包、GitHub Release 和 OpenAI 插件 ZIP 链接。DSH 用户重跑安装命令；Codex 用户下载 ZIP，在已有插件页面上传新版本。
+3. 等待检查和发布完成。任务摘要会给出版本 tag、GitHub Release 与对应的 Antigravity 插件 ZIP 产物链接；本地用户拉取代码后重跑 `node bin/studymate.mjs build-antigravity --install` 即可同步更新。
 
-发布前复用 **Checks**：在单个 Ubuntu runner 上用 Node 24 运行 `npm test`，覆盖类型检查、安装器、两个宿主插件打包、引擎与发布逻辑。日常提交也使用这套检查，不再自动运行多系统、多版本或真实 DSH 的重复矩阵。`npm ci` 装 devDependencies（`typescript` 与 `@types/node`）——类型门禁要它。
+发布前复用 **Checks**：在单个 Ubuntu runner 上用 Node 24 运行 `npm test`，覆盖类型检查、Antigravity 插件打包、核心/导出引擎、静态契约与发布逻辑。日常提交也使用这套检查，不再自动运行多系统或多版本重复矩阵。`npm ci` 装 devDependencies（`typescript` 与 `@types/node`）——类型门禁要它。
 
-静态约束那一层（提示词规则、技能调用面、词表与发布元数据、宿主技能转换）**已并入 `npm test`**，发布前的 Checks 自然会跑；只想单独核对时仍可直接运行 `npm run test:static`。需要核对真实 DSH 兼容性时运行 `npm run test:dsh` 或 `npm run test:dsh-cli`。用法见 [测试说明](../../scripts/tests/README.md)。
+静态约束那一层（提示词规则、技能调用面、词表与发布元数据、文档悬空引用、Antigravity 技能转换）**已并入 `npm test`**，发布前的 Checks 自然会跑；只想单独核对时仍可直接运行 `npm run test:static`。浏览器渲染冒烟按需运行 `npm run test:browser`。用法见 [测试说明](../../scripts/tests/README.md)。
 
 检查通过后，流程读取自上一版本 tag 以来的全部 commit，以及 GitHub 关联到这些 commit、已经合入 `main` 的 PR。提交标题和正文都会原样保留（提交写法见 [参与 StudyMate](../../CONTRIBUTING.md)；发布流程只做归类，不校验格式）。现有 `CHANGELOG.md` 内容保留，新条目放在前面。兼容历史 `v0.1` tag；若仓库没有版本 tag，则首次记录完整提交历史。
 
-随后更新 `package.json`（若有 npm lockfile，也同步根版本），原子推送版本 commit 和 `vX.Y.Z` tag。若 `main` 在检查期间发生变化，发布会停止，需要从最新 `main` 重新触发。正式发包前构建并核对同版本 OpenAI ZIP。包内容经过清单与完整性检查后，使用 `npm pack` 的同一个 tarball 发布到官方 npm registry，附带 provenance；确认 registry 的 SHA-512 完整性相同后创建 GitHub Release，并上传 `studymate-openai.zip`。
+随后更新 `package.json`（若有 npm lockfile，也同步根版本），原子推送版本 commit 和 `vX.Y.Z` tag。若 `main` 在检查期间发生变化，发布会停止，需要从最新 `main` 重新触发。正式发包前构建并核对同版本 Antigravity 插件 ZIP，包内容经过清单与完整性检查后按工作流配置执行发布与 Release 附件上传。
 
 **npm 的入库是异步的**：`npm publish` 返回成功只代表 npm 受理了这次发布，CLI 自己会提示 `Your package is being processed and may take a few minutes to become available.`。流程在发包后轮询 registry，等到这个版本可见并核对完整性一致，才创建 GitHub Release。等待窗口默认 30 分钟（前几分钟 5 秒一次，之后退避），由上游 `release.yml` 的 `RELEASE_NPM_WAIT_SECONDS` 给出，job 超时留了余量（40 分钟）；要临时加长就调这两个数，窗口上限由 job 超时决定。
 

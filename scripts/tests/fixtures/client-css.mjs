@@ -8,9 +8,7 @@
    `scripts/tests/` 下的文件、遇到 `fixtures` 目录就跳过（checks.mjs 的 walk），
    所以这里是「共用支持模块」的落点，不是套件。
 
-   宿主那边的取值不在运行时读（CI 上没有 DSH），而是 `host-theme-alias.json` 这份快照：
-   它由 `scripts/tests/fixtures/host-theme-alias.json` 的 `_source` 字段记着出处，
-   用 `npm run test:dsh` 那套环境变量可以就地重新推导核对（见 test_client_tokens.mjs）。
+   主题取值使用同目录的 host-theme-alias.json 快照，其 _source 字段记录来源。
 */
 import fs from 'node:fs';
 
@@ -49,7 +47,7 @@ export function parseTokenBlock(css) {
 }
 
 /**
- * 宿主主题串（`dsh-client-ui-theme` 的 `design_platform_css_default`）→ 亮/暗两张表。
+ * 将主题 CSS 分成亮色与暗色两张表。
  * 只有 `body{…}` 与 `body[data-ds-dark-theme]{…}` 两块，后面的同选择器块按顺序覆盖前面的。
  */
 export function parseHostTheme(source) {

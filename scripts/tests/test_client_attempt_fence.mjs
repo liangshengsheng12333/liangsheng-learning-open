@@ -19,7 +19,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-import { clientInternals, viewText, CLIENT_PATH } from './fixtures/client_harness.mjs';
+import { clientInternals, viewText, findByProp, resetHookState, setHookState, CLIENT_PATH } from './fixtures/client_harness.mjs';
 
 const I = clientInternals();
 const SOURCE = fs.readFileSync(CLIENT_PATH, 'utf8');
@@ -362,4 +362,116 @@ test('页面里不再有「只在内存里作答」的说法，落盘状态是�
   const info = render(new Map([[KEY0, local({ pending: 0, note: { bad: false, text: '别处刚改过这份作答数据，已按最新版本重记了一次。' } })]]));
   assert.match(info, /已记进作答数据（本题库文件不动）/);
   assert.match(info, /已按最新版本重记了一次/);
+});
+
+/* ── 跨科目状态隔离：同名节点/同锚点/同题号绝不串题 ───────────────────── */
+
+test('跨科目作答与实验状态隔离：甲科目选 A 后切到乙科目同 nodeId/同锚点/同题号必须保持未作答态', () => {
+  const sharedNodeId = 'intro.basics';
+  const sharedAnchor = '核心概念';
+  const anchor = { text: sharedAnchor, resolution: 'resolved', keys: [sharedAnchor] };
+  const subjectA = { slug: 'subj-alpha', name: '甲科目' };
+  const subjectB = { slug: 'subj-beta', name: '乙科目' };
+  const nodeA = {
+    id: sharedNodeId,
+    pool: {
+      [sharedAnchor]: [{
+        kind: '客观题',
+        q: '甲科目的问题？',
+        opts: ['甲选项 A', '甲选项 B'],
+        ans: 0,
+        why: '甲科目解析：A 正确。',
+      }],
+    },
+  };
+  const nodeB = {
+    id: sharedNodeId,
+    pool: {
+      [sharedAnchor]: [{
+        kind: '客观题',
+        q: '乙科目的问题？',
+        opts: ['乙选项 A', '乙选项 B'],
+        ans: 1,
+        why: '乙科目解析：B 正确。',
+      }],
+    },
+  };
+
+  // 共享同一个上层 attempts Map（模拟离线 localOnly 切科目场景）与 labRuns Map
+  const attempts = new Map();
+  const recorded = [];
+  const record = (key, patch) => {
+    recorded.push({ key, patch });
+    attempts.set(key, Object.assign({ at: '刚刚', localOnly: true, seq: recorded.length, pending: 0 }, patch));
+  };
+
+  // 1) 在甲科目渲染 QuizCard，点击选项 A（索引 0）
+  resetHookState();
+  const cardA = I.QuizCard({ anchor, index: 0, node: nodeA, subject: subjectA, attempts, record, labRuns: new Map() });
+  const qElA = cardA.children[0];
+  const expectedKeyA = 'subj-alpha::' + sharedNodeId + '|' + sharedAnchor + '|0';
+  const expectedKeyB = 'subj-beta::' + sharedNodeId + '|' + sharedAnchor + '|0';
+  assert.equal(qElA.props.stateKey, expectedKeyA, '甲科目 stateKey 必须带科目 slug 前缀');
+  assert.equal(I.attemptQuestionId(expectedKeyA), sharedAnchor + '#0', '带科目 slug 前缀的 stateKey 仍须准确还原题 id');
+
+  const renderedA0 = I.Question(qElA.props);
+  const optsA = findByProp(renderedA0, 'data-proto', 'option');
+  assert.equal(optsA.length, 2);
+  optsA[0].props.onClick();
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].key, expectedKeyA);
+  assert.equal(attempts.get(expectedKeyA).chosen, 0);
+  assert.equal(attempts.get(expectedKeyA).correct, true);
+
+  // 甲科目回看时能正确恢复本地作答与判分结果
+  resetHookState();
+  const cardAAfter = I.QuizCard({ anchor, index: 0, node: nodeA, subject: subjectA, attempts, record, labRuns: new Map() });
+  const renderedAAfter = I.Question(cardAAfter.children[0].props);
+  const optsAAfter = findByProp(renderedAAfter, 'data-proto', 'option');
+  assert.equal(optsAAfter[0].props['data-state'], 'right', '甲科目返回后选项 A 应保持正确态');
+  assert.match(viewText(renderedAAfter), /上次选了 A，对了/);
+
+  // 2) 切到乙科目（同 nodeId、同锚点、同题号，但正确答案是 B=1）：
+  //    即使模拟 QuizCard 未卸载、仍带着甲科目的局部 chosen Map，乙科目也必须保持未作答态
+  resetHookState();
+  setHookState([{ [expectedKeyA]: 0 }, {}]);
+  const cardB = I.QuizCard({ anchor, index: 0, node: nodeB, subject: subjectB, attempts, record, labRuns: new Map() });
+  const qElB = cardB.children[0];
+  assert.equal(qElB.props.stateKey, expectedKeyB, '乙科目 stateKey 必须使用乙科目 slug');
+  assert.equal(qElB.props.chosen, undefined, '乙科目不得继承甲科目的局部 chosen 状态');
+  resetHookState();
+  const renderedB = I.Question(qElB.props);
+  const optsB = findByProp(renderedB, 'data-proto', 'option');
+  assert.equal(optsB.length, 2);
+  assert.equal(optsB[0].props['data-state'], null, '乙科目选项 A 必须保持未作答态');
+  assert.equal(optsB[1].props['data-state'], null, '乙科目选项 B 必须保持未作答态');
+  const textB = viewText(renderedB);
+  assert.equal(textB.includes('上次选了'), false, '乙科目不得显示甲科目的上次作答提示：' + textB);
+  assert.equal(textB.includes('对了'), false, '乙科目未作答时不得出现判分结果：' + textB);
+  assert.equal(textB.includes('不对'), false, '乙科目未作答时不得出现判分结果：' + textB);
+
+  // 3) mergeNodeAttempts / attemptsFromPayload / attemptsFromReceipt 按科目隔离：合并乙科目不得清除甲科目记录
+  const payloadB = I.attemptsFromPayload({
+    id: sharedNodeId,
+    attempts: { version: 'v1', questions: { [sharedAnchor + '#0']: { 上次结果: last(1, true) } } },
+  }, subjectB.slug);
+  assert.deepEqual([...payloadB.keys()], [expectedKeyB]);
+  const merged = I.mergeNodeAttempts(attempts, sharedNodeId, payloadB, 99, subjectB.slug);
+  assert.equal(merged.get(expectedKeyA).chosen, 0, '合并乙科目不得洗掉甲科目同名节点的作答');
+  assert.equal(merged.get(expectedKeyB).chosen, 1, '乙科目自己的作答正确入账');
+
+  const receiptA = I.attemptsFromReceipt(sharedNodeId, { 题: { [sharedAnchor + '#0']: { 上次结果: last(0, true) } } }, subjectA.slug);
+  assert.deepEqual([...receiptA.keys()], [expectedKeyA]);
+  const mergedAgain = I.mergeNodeAttempts(merged, sharedNodeId, receiptA, 99, subjectA.slug);
+  assert.equal(mergedAgain.get(expectedKeyB).chosen, 1, '合并甲科目回执不得洗掉乙科目同名节点的作答');
+
+  // 4) 实验代跑状态键同样按科目隔离
+  const labKeyA = I.attemptStateKey(sharedNodeId, sharedAnchor + '#0', subjectA.slug);
+  const labKeyB = I.attemptStateKey(sharedNodeId, sharedAnchor + '#0', subjectB.slug);
+  assert.equal(labKeyA, expectedKeyA);
+  assert.equal(labKeyB, expectedKeyB);
+  const labRuns = new Map([[labKeyA, { state: 'done', result: { 命令: 'echo alpha', 退出码: 0, 结局: '跑完' } }]]);
+  resetHookState();
+  const cardBLab = I.QuizCard({ anchor, index: 0, node: nodeB, subject: subjectB, attempts, record, labRuns });
+  assert.equal(cardBLab.children[0].props.lab, undefined, '甲科目的实验代跑状态不得串入乙科目');
 });

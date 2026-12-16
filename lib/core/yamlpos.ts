@@ -117,7 +117,7 @@ function stripComment(text: string): string {
 }
 
 function scanLines(text: string): SrcLine[] {
-  const rawLines = String(text).replace(/\r\n?/g, '\n').split('\n');
+  const rawLines = String(text).replace(/^\ufeff/, '').replace(/\r\n?/g, '\n').split('\n');
   const out: SrcLine[] = [];
   for (let i = 0; i < rawLines.length; i++) {
     const raw = rawLines[i];

@@ -8,12 +8,12 @@ StudyMate 的 Google Antigravity 版本是面向 Antigravity 架构的原生多�
 
 ## 1. 架构总览
 
-凉笙学习 v2.0 在 Antigravity 中采用 **双顶层协同入口（教务总控 + 专场带学讲师）+ 5 个专属后台子智能体（编委）** 的物理分窗协同架构：
+凉笙学习的 npm 包版本为 `2.0.4`。教学引擎 v3.1 在 Antigravity 中采用 **双顶层协同入口（教务总控 + 专场带学讲师）+ 5 个专属后台子智能体（编委）** 的物理分窗协同架构：
 
 ```mermaid
 flowchart TD
     User["学生 (用户)"] <-->|"教务盘问 / 归档 / 导图 / 同步"| LL["教务总控 (liangsheng-learning)"]
-    User <-->|"1 窗 = 1 课：人格挂载 + 6 关带学 + generative_ui"| LT["专场讲师 (liangsheng-tutor)"]
+    User <-->|"1 窗 = 1 课或 1 个切片，按派单带学与交接"| LT["专场讲师 (liangsheng-tutor)"]
     
     subgraph Subagents ["Antigravity 原生子代理 (agents/*.md)"]
         RS["资料收集 (resource-scout)"]
@@ -97,9 +97,9 @@ npm run build:antigravity
 
 ### 1. 意图自动激活与双入口分流
 得益于内置的 `rules/AGENTS.md` 双入口分流规则，对话会按上下文自动路由：
-- **教务总控入口（`liangsheng-learning`）**：提出*“开启凉笙学习”*、*“我想学计算机网络”*、*“帮我备考...”*、*“做复盘导图”*、*“同步进度 / 上传进度”*，或带着 `handoffs/*-handoff.md` / `*-checkpoint.md` 回窗请求归档与入账时激活；
-- **专场授课入口（`liangsheng-tutor`）**：显式调用 `/liangsheng-tutor`、传入 `handoffs/dispatch-*.md` 派单卡，或新窗带着 `handoffs/*-checkpoint.md` 请求“按断点续学 / 继续上课”（且语义不含归档/同步）时**仅激活专场讲师**，绝不拉回总控建课流；
-- **非学习边界**：日常写代码、修 Bug、代码审查或普通开发请求**绝不会误打扰**。
+- 开发、排障、调研或维护 Skill 源码不触发学习流程。
+- 归档、同步或检查交接优先交给 `liangsheng-learning`，即使消息同时带有派单、断点或讲师口令。只检查时不写盘。
+- 调用 `/liangsheng-tutor`、按派单开课或按断点续学时由专场讲师承接。其余学习请求由总控处理。仅导入 ZIP 时回退至 `learning-system`。
 
 ### 2. 交互式开课盘问（`ask_question`）
 总控会调用 Antigravity 原生的交互式卡片逐步确认核心信息：
@@ -116,28 +116,29 @@ npm run build:antigravity
 - **切窗派单**：备课门禁自查与 `studymate export` 完成后，总控在 `<subject_path>/handoffs/dispatch-*.md` 签发派单卡，并在回复中给出新窗启动口令 `/liangsheng-tutor`。
 
 ### 4. 专场互动带学与伴读资料交付
-- **专场互动带学（主交互体验）**：新开窗口通过 `/liangsheng-tutor` 读入 `dispatch-*.md`，按学科挂载 `.learning/personas/` 绑定讲师人格，严格执行 6 关硬规范（开课确认 → 滚雪球抽测 → LearnLM 单点推进 → 三段式强反馈与定性熔断 → `generative_ui` / Mermaid / `generate_image` 多模态可视化 → `handoffs/` 沙箱交接）。
+- **专场互动带学**。讲师读取派单卡，首轮核对目标与范围，确认后按 `teaching-playbook.md` 单点推进。每窗负责一课或一个切片，暂停写断点，通关写交接稿。
+- **单课与切片交接**。单片用 `full`。多片共用 `handoff_batch`，前序稿留在 `handoffs/` 根目录。集齐后总控用末片执行 `handoff-check`，核验通过才入账、刷新导出并执行 `handoff-apply`。未通过或需跨日复验时按 `downgrades` 降级并安排复验，不归档。
 - **离线课本与打印配套**：总控同时附带离线阅读主页链接（`<LEARN_WORKSPACE>/export/index.html`）与新窗派单卡（`handoffs/dispatch-*.md`），方便课前预习或课后打开「📄 试卷留白模式」打印练题。
 - **伴学 Artifact**：交互微件（≤ 450px `<agent-embed>` 或独立 Artifact）与概念配图均写入 `<appDataDir>/brain/<conversation-id>/`，不污染学习工作区。
 
 ### 5. 局部答疑与打扰控制（`local-qa`）
-Antigravity 侧不含 DSH 内嵌阅读端或独立 QA 面板；无论在预习离线网页还是专场授课中遇到疑问，直接在**当前所在学习窗口**引用看不懂的段落、公式或截图提问（如 *“这里没懂”*）。智能体会在 200 字内就地澄清边界、**不写误解记录**也不中断主线节奏；完整课堂测验诊断与双轨错题本（`misconceptions.yaml` + `reference/错题本.md`）由专场讲师写入 `handoffs/*-handoff.md` 后交回教务总控窗统一归档。
+无论在预习离线网页还是专场授课中遇到疑问，直接在**当前所在学习窗口**引用看不懂的段落、公式或截图提问（如 *“这里没懂”*）。智能体会在 200 字内就地澄清边界、**不写误解记录**也不中断主线节奏；完整课堂测验诊断与双轨错题本（`misconceptions.yaml` + `reference/错题本.md`）由专场讲师写入 `handoffs/*-handoff.md` 后交回教务总控窗统一归档。
 
 ### 6. 离线导出（课完默认导一份）
 
-这一侧没有 DSH 的阅读端，**学生的阅读体验就是导出**（[ADR-0003](../../docs/adr/0003-阅读端只嵌DSH.md)）。
-所以流程约定：**一课做完（内容与题库都校验通过）就导一份**，建议始终显式传入 `--workspace`（避免本机同时装有 DSH 时误读 `~/.dsh/studymate-config.yaml`）：
+离线自包含网页是核心阅读与打印载体（[ADR-0019](../adr/0019-退役DSH与OpenAI适配聚焦Antigravity.md)）。流程约定：**一课做完（内容与题库都校验通过）就导一份**，始终显式传入 `--workspace`：
 
 ```sh
 studymate export --workspace "<LEARN_WORKSPACE>"
 ```
 
-未显式传 `--workspace` 时按 `$LIANGSHENG_STUDY_WORKSPACE` → `$STUDYMATE_WORKSPACE` → `$LEARN_WORKSPACE` → `~/.dsh/studymate-config.yaml` → 当前目录 → `~/StudyMate` 顺序定位。产物落在 `<学习工作区>/export/`：
+未显式传 `--workspace` 时按 `$LIANGSHENG_STUDY_WORKSPACE` → `$STUDYMATE_WORKSPACE` → `$LEARN_WORKSPACE` → 当前目录（`cwd`，含 `.learning/subjects/` 目录时）→ `~/StudyMate` 顺序定位。产物落在 `<学习工作区>/export/`：
 
 - `index.html`：双击就能离线看（也可以在浏览器里用 `file://` 打开）。样式、公式、图片、题目都在这个目录里，
-  **不联网、不需要 DSH**——页面跑的就是 DSH 阅读端那一份渲染代码，内建 **「📄 试卷留白模式」** 供打印复习；
+  **完全离线自包含**——内建 **「📄 试卷留白模式」** 供打印复习；
 - 想只导一门科目：`--workspace "<LEARN_WORKSPACE>" --subject <slug>`；想换落点：`--out <目录>`；技能里要产物清单：`--json`；
-- 每日复盘思维导图用 `studymate summary-map "<输入.json>" "<subject_path>/reference/复盘导图/每日复盘导图-<YYYY-MM-DD>.svg"` 生成 `2048×1180` 矢量 `.svg`（向下兼容根目录历史旧导图）。
+- 每日复盘思维导图用 `studymate summary-map "<输入.json>" "<subject_path>/reference/复盘导图/每日复盘导图-<YYYY-MM-DD>.svg"` 生成 `2048×1180` 矢量 `.svg`（向下兼容根目录历史旧导图）；
+- 课堂沉淀的思维模型 SVG 用 `studymate sanitize-svg "<输入.svg>" "<subject_path>/reference/思维模型/<node_id>-<模型名>.svg" --json` 确定性清洗为静态安全矢量图（原位清洗传 `--in-place`）；以上与 `build-antigravity`、`export`、`handoff-check`、`handoff-apply` 共同构成完整的 6 个本地 CLI 子命令。
 
 导出需要一份 React（离线页面要它才能渲染）：`npm i -g react react-dom`，或把
 `STUDYMATE_REACT_DIR` 指到装着 react 的目录。缺了会明确告诉你装什么，不会产出一份打不开的页面。
@@ -156,7 +157,7 @@ studymate export --workspace "<LEARN_WORKSPACE>"
 ## 5. 常见问题排查
 
 - **安装后技能未加载**：确认插件已正确部署在 `~/.gemini/config/plugins/studymate` 且双顶层入口已部署在 `~/.gemini/config/skills/liangsheng-learning/SKILL.md` 与 `~/.gemini/config/skills/liangsheng-tutor/SKILL.md`，重启 Antigravity IDE 即可重新扫描并注册所有 12 个 Skill、5 个 Agent 与双顶层入口（工作区多学科讲师人物卡位于 `<工作区>/.learning/personas/`，派单与交接沙箱位于 `<subject_path>/handoffs/`）。
-- **看不到课件页**：阅读端只嵌在 DSH 里；Antigravity 侧的学生阅读体验靠**导出**——课完跑一次本地 CLI `studymate export --workspace "<LEARN_WORKSPACE>"`（禁止使用 `npx -y @yunmiao/studymate@latest`），产物在 `<工作区>/export/`，`file://` 打开即可（样式、公式、图片、题目都在里面）。
+- **看不到课件页**：学生阅读体验依赖离线导出——课完跑一次本地 CLI `studymate export --workspace "<LEARN_WORKSPACE>"`（或 `node bin/studymate.mjs export --workspace "<LEARN_WORKSPACE>"`，禁止使用 `npx -y @yunmiao/studymate@latest`），产物在 `<工作区>/export/`，`file://` 打开即可（样式、公式、图片、题目都在里面）。
 - **子代理运行报错**：走 `.stage/.../deliver/` 的交付先按 `deliver/` 清单自查（manifest 与文件一一对应、角色与节点对得上、路径不越界），再按对应领域的自查清单核对（大纲按 schema、图片库按七列索引、课件按内容格式与锚点）；任一阻断项未过都不合盘并打回重试。
 
 ---

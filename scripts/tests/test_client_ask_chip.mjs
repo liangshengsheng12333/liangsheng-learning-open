@@ -420,6 +420,7 @@ function frame({ sessionId = null, reference = null } = {}) {
 }
 
 test('#106 chip 界面：原文 + 来源小节在，点开看全文的入口在，删掉的入口也在', () => {
+  boot();
   const text = renderWithState(AskPanel, { subject: SUBJECT, node: NODE, quote: QUOTE, hostKit: fakeKit() }, frame())
     .replace(/\s+/g, ' ').trim();
   assert.ok(text.includes(TEXT), 'chip 上没写原文：' + text);

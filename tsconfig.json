@@ -1,5 +1,5 @@
 {
-  // Host 半（bin/dsh-plugin.ts 与 lib/*.ts）的类型门禁。
+  // Node 核心模块（lib/**/*.ts）的类型门禁。
   //
   // 只做检查、不产出：运行期走 Node 原生类型擦除（Node ≥22.18 / 24 默认开），
   // 源码就是发货产物，没有构建目录、没有打包步骤。所以 noEmit + allowImportingTsExtensions
@@ -32,15 +32,14 @@
     // 与「逐文件擦除」同一个前提：跨文件只能靠 import 传值，类型不能靠 re-export 隐式传递。
     "isolatedModules": true,
 
-    // bin/studymate.mjs 本次**不在迁移范围**（ticket 没点名它，改它要动 6 个测试的命名导出）。
-    // 它被 bin/dsh-plugin.ts 静态 import，所以要能被解析——只解析，不检查。
+    // 允许解析相邻 JS/MJS 辅助模块，不检查 .js 文件。
     "allowJs": true,
     "checkJs": false,
 
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["lib/**/*.ts", "bin/*.ts"],
+  "include": ["lib/**/*.ts"],
   // Client 半（阅读端）是手写 JS、零构建原样发货，不进类型检查（ticket #65 明文）。
   "exclude": ["lib/client.js"]
 }

@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { capture } from './capture.mjs';
 
 const REPOSITORY = 'Miaotofu01/Study-Mate';
 const PACKAGE = '@yunmiao/studymate';
@@ -12,14 +13,16 @@ const REGISTRY = 'https://registry.npmjs.org/';
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const RELEASE_TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?$/;
 const TAG_MARKER = 'StudyMate release metadata\n';
-const OPENAI_ASSET = 'studymate-openai.zip';
+const ANTIGRAVITY_ASSET = 'studymate-antigravity.zip';
 const INSTALLATION_START = '<!-- studymate-installation -->';
 const INSTALLATION_END = '<!-- /studymate-installation -->';
 const GITHUB_RELEASE_BODY_LIMIT = 125_000;
 const STATE = () => join(process.env.RUNNER_TEMP || tmpdir(), 'studymate-release-state.json');
 
 function command(name, args, { cwd = process.cwd(), input, allowFailure = false } = {}) {
-  const result = spawnSync(name, args, { cwd, input, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  const result = process.platform === 'win32' && name === 'git' && input === undefined
+    ? capture(name, args, { cwd })
+    : spawnSync(name, args, { cwd, input, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
   if (!allowFailure && (result.error || result.status !== 0)) {
     throw new Error(`${name} ${args[0]} failed: ${result.error?.message || result.stderr || result.stdout}`);
   }
@@ -178,25 +181,67 @@ export function validatePack(pack) {
   // 根级的 README* / LICEN[CS]E* / COPYING* **不归 files 管**：npm 一定会把它们打进 tarball
   // （`files: ["lib"]` 的包照样进 README.en.md，npm 11 实测）。白名单认下这批——npm 塞进来、
   // 我们自己拦下，发布就卡在打包校验这步：#155（README.en.md，2026-10-10 的 Release）。
-  const allowed = /^(?:package\.json|cordis\.patch\.yml|CHANGELOG\.md|README(?:\.[^/]*)?|LICEN[CS]E(?:\.[^/]*)?|COPYING(?:\.[^/]*)?|bin\/(?:[^/]+\/)*[^/]+\.(?:mjs|ts)|lib\/.+|skills\/(?:dsh\/(?:learning|qa)|roles|liangsheng\/(?:liangsheng-learning|liangsheng-tutor)|platforms\/(?:antigravity|openai))\/.+|schemas\/[^/]+\.json|templates\/.+|docs\/(?:[^/]+\/)*[^/]+\.md|docs\/images\/.+)$/;
+  const allowed = /^(?:package\.json|CHANGELOG\.md|README(?:\.[^/]*)?|LICEN[CS]E(?:\.[^/]*)?|COPYING(?:\.[^/]*)?|bin\/(?:[^/]+\/)*[^/]+\.mjs|lib\/.+|skills\/(?:roles|liangsheng\/(?:liangsheng-learning|liangsheng-tutor)|platforms\/antigravity)\/.+|schemas\/[^/]+\.json|templates\/.+|docs\/(?:[^/]+\/)*[^/]+\.md|docs\/images\/.+)$/;
+  const retired = /^(?:bin\/(?:openai\/|(?:dsh-plugin|learning-preset|qa-preset)\.)|lib\/(?:lab|host|reach|ask|routes|tools|tasks|watch)\/|lib\/(?:export\/task|data\/preset)\.ts$|skills\/(?:dsh|platforms\/openai)\/)|(?:^|\/)(?:cordis\.patch\.yml|render_summary_map\.py)$/i;
   for (const file of files) {
-    if (!allowed.test(file) || /(^|\/)(?:\.env(?:\..*)?|\.npmrc|\.git|node_modules|__pycache__|\.DS_Store|[^/]+\.pyc)(\/|$)/.test(file)) {
+    if (!allowed.test(file) || retired.test(file) || /\\|(?:^|\/)\.\.?(?:\/|$)/.test(file)
+      || /(^|\/)(?:\.env(?:\..*)?|\.npmrc|\.git|node_modules|__pycache__|\.DS_Store|[^/]+\.pyc)(\/|$)/.test(file)) {
       throw new Error(`Unexpected or private file in npm tarball: ${file}`);
     }
   }
-  for (const required of ['cordis.patch.yml', 'bin/dsh-plugin.ts', 'bin/studymate.mjs', 'bin/shared/skill-compat.mjs', 'bin/openai/openai-plugin.mjs', 'bin/openai/openai-skill-compat.mjs', 'lib/data/preset.ts', 'skills/platforms/openai/.codex-plugin/plugin.json', 'docs/使用/Codex与ChatGPT.md', 'skills/dsh/learning/agent.cordis.yml', 'skills/dsh/qa/agent.cordis.yml', 'skills/roles/learning-system/SKILL.md', 'skills/platforms/antigravity/plugin.json', 'skills/liangsheng/liangsheng-learning/SKILL.md', 'skills/liangsheng/liangsheng-tutor/SKILL.md']) {
+  for (const required of [
+    'bin/studymate.mjs',
+    'bin/antigravity/antigravity-plugin.mjs',
+    'bin/antigravity/antigravity-skill-compat.mjs',
+    'bin/antigravity/antigravity-interaction.mjs',
+    'bin/shared/docs-payload.mjs',
+    'bin/shared/typescript-runtime.mjs',
+    'bin/shared/zip.mjs',
+    'lib/client.js',
+    'lib/export/cli.ts',
+    'lib/export/svg-sanitize.ts',
+    'lib/export/summary-map.ts',
+    'lib/export/run.ts',
+    'lib/export/plan.ts',
+    'lib/export/page.ts',
+    'lib/export/react.ts',
+    'lib/data/handoff.ts',
+    'lib/data/library.ts',
+    'lib/data/workspace.ts',
+    'lib/data/attempts.ts',
+    'lib/data/reference.ts',
+    'lib/data/route-envelope.ts',
+    'lib/core/schema.ts',
+    'lib/core/rules.ts',
+    'lib/core/anchors.ts',
+    'lib/core/fence.ts',
+    'lib/core/format.ts',
+    'lib/core/memory.ts',
+    'lib/core/questions.ts',
+    'lib/core/misconceptions.ts',
+    'lib/core/jsonpos.ts',
+    'lib/util/fs-remove.mjs',
+    'lib/util/paths.ts',
+    'lib/util/yaml.ts',
+    'lib/util/math.ts',
+    'lib/katex/katex.min.js',
+    'lib/katex/katex.min.css',
+    'skills/roles/learning-system/SKILL.md',
+    'skills/platforms/antigravity/plugin.json',
+    'skills/liangsheng/liangsheng-learning/SKILL.md',
+    'skills/liangsheng/liangsheng-tutor/SKILL.md',
+  ]) {
     if (!files.includes(required)) throw new Error(`npm tarball is missing ${required}.`);
   }
   for (const prefix of ['schemas/', 'templates/', 'docs/']) if (!files.some(file => file.startsWith(prefix))) throw new Error(`npm tarball is missing ${prefix}.`);
+  for (const schema of ['schemas/summary-map.schema.json', 'schemas/progress.schema.json']) {
+    if (!files.includes(schema)) throw new Error('npm tarball is missing ' + schema + '.');
+  }
   // #197：工作区数据骨架里的 lab 骨架——出题角色照抄的那一份（判分入口固定叫 check.sh，
   // 两个运行入口各一个）。前缀检查只证明 `templates/` 里有东西，认不出骨架整份丢了；
   // 这几个文件是它的代表。
   for (const required of ['templates/lab/0000-示例/check.sh', 'templates/lab/干净态.sh',
     'templates/lab/作答态.sh', 'templates/lab/自检.sh']) {
-    if (!files.includes(required)) throw new Error(`npm tarball is missing ${required}.`);
-  }
-  for (const required of ['bin/openai/openai-interaction.mjs', 'bin/openai/openai-skill-ui.mjs',
-    'skills/platforms/openai/scripts/interaction_state.mjs', 'skills/platforms/openai/skills/learning-system/references/codex-interaction.md']) {
     if (!files.includes(required)) throw new Error(`npm tarball is missing ${required}.`);
   }
 }
@@ -228,23 +273,22 @@ function packPackage() {
 // Build from the prepared checkout: the builder sets the plugin manifest version
 // from package.json and uses deterministic ZIP timestamps for safe CI retries.
 export function buildReleasePlugin(version, execute = command) {
-  const directory = mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(), 'studymate-openai-release-'));
-  execute(process.execPath, ['bin/studymate.mjs', 'build-plugin', '--output', directory]);
-  const manifest = jsonFile(join(directory, 'studymate', '.codex-plugin', 'plugin.json'));
+  const directory = mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(), 'studymate-antigravity-release-'));
+  execute(process.execPath, ['bin/studymate.mjs', 'build-antigravity', '--output', directory]);
+  const manifest = jsonFile(join(directory, 'studymate', 'plugin.json'));
   if (manifest.version !== version) throw new Error('Built plugin version differs from the prepared release.');
-  const file = join(directory, OPENAI_ASSET);
+  const file = join(directory, ANTIGRAVITY_ASSET);
   const bytes = readFileSync(file);
   if (bytes.length < 4 || bytes.readUInt32LE(0) !== 0x04034b50) throw new Error('Plugin build did not produce a ZIP archive.');
-  return { name: OPENAI_ASSET, file, bytes, size: bytes.length,
+  return { name: ANTIGRAVITY_ASSET, file, bytes, size: bytes.length,
     digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` };
 }
 
 export function withInstallationNotes(body, version) {
   const installation = `${INSTALLATION_START}\n### 安装与更新\n\n` +
-    `**DeepSeek Harness (DSH)**：\n\n\`\`\`sh\nnpx -y ${PACKAGE}@${version} install\n\`\`\`\n\n` +
-    `首次安装与更新使用同一命令；更新沿用已有学习工作区。\n\n` +
-    `**Codex / ChatGPT Work**：[下载同版本 OpenAI 插件 ZIP](https://github.com/${REPOSITORY}/releases/download/v${version}/${OPENAI_ASSET})。` +
-    `首次安装时导入完整 ZIP；更新时下载 ZIP，在浏览器中打开已有插件的链接并上传新版本，随后新建任务。详细步骤见包内使用指南，学习数据保存在插件目录之外。\n${INSTALLATION_END}`;
+    `**Google Antigravity（本地部署）**：\n\n\`\`\`sh\nnode bin/studymate.mjs build-antigravity --install\n\`\`\`\n\n` +
+    `或[下载同版本 Antigravity 插件 ZIP](https://github.com/${REPOSITORY}/releases/download/v${version}/${ANTIGRAVITY_ASSET})。` +
+    `离线阅读导出可通过 \`npx -y ${PACKAGE}@${version} export\` 或本地 CLI 运行；学习数据保存在插件目录之外。\n${INSTALLATION_END}`;
   const start = body.indexOf(INSTALLATION_START);
   const end = body.indexOf(INSTALLATION_END);
   if (start < 0 && end < 0) return `${body.trim()}\n\n${installation}\n`;
@@ -507,7 +551,7 @@ async function publish() {
   const notes = notesFromChangelog(readFileSync('CHANGELOG.md', 'utf8'), state.version);
   const release = await ensureGithubRelease(state, notes);
   const uploaded = await ensureReleaseAsset(release, plugin);
-  summary(`Published [${PACKAGE}@${state.version}](https://www.npmjs.com/package/${PACKAGE}/v/${state.version}) and [${state.tag}](https://github.com/${REPOSITORY}/releases/tag/${state.tag}) with [${OPENAI_ASSET}](https://github.com/${REPOSITORY}/releases/download/${state.tag}/${OPENAI_ASSET})${uploaded.skipped ? ' (verified existing ZIP)' : ''}. ZIP SHA256: \`${plugin.digest.slice('sha256:'.length)}\`.`);
+  summary(`Published [${PACKAGE}@${state.version}](https://www.npmjs.com/package/${PACKAGE}/v/${state.version}) and [${state.tag}](https://github.com/${REPOSITORY}/releases/tag/${state.tag}) with [${ANTIGRAVITY_ASSET}](https://github.com/${REPOSITORY}/releases/download/${state.tag}/${ANTIGRAVITY_ASSET})${uploaded.skipped ? ' (verified existing ZIP)' : ''}. ZIP SHA256: \`${plugin.digest.slice('sha256:'.length)}\`.`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

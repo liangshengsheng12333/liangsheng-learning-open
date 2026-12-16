@@ -67,9 +67,7 @@
   "outputs": [
     {"path": "curriculum.yaml", "kind": "file"}
   ],
-  "checks": [
-    {"name": "studymate_validate_curriculum", "status": "passed"}
-  ],
+  "checks": [],
   "gaps": []
 }
 ```
@@ -78,19 +76,16 @@
 
 ## 总控验收
 
-任何 staged deliver 在合并到正式科目目录之前，先过交接门禁：
+任何 staged deliver 在合并到正式科目目录之前，先过交接门禁（Agent 暂存交付 `deliver/` / `handoff.json` / manifest 与符号链接边界的校验逻辑见 `lib/core/validate.ts` 的 `validateHandoff` 与 `schemas/agent-handoff.schema.json`；授课窗口 Markdown 交接门禁 `handoffs/*.md` 归 `lib/data/handoff.ts`，二者分属不同边界；原 DSH 原生工具已随 [ADR-0019](../adr/0019-退役DSH与OpenAI适配聚焦Antigravity.md) 退役）：
 
 ```text
-DSH：调原生工具 studymate_validate_handoff（参数与返回形状见 skills/roles/learning-system/references/tools.md）
-无头宿主（Antigravity / Codex）：按 deliver/ 清单逐项自查——manifest 与交付文件一一对应、角色与节点
-对得上、路径不越界、没有符号链接；逐条结论随报告交回
+Antigravity 本地自查：按 deliver/ 清单与 schemas/agent-handoff.schema.json 逐项核对——
+manifest 与交付文件一一对应、角色与节点对得上、路径不越界、没有符号链接；逐条结论随报告交回
 ```
 
-- 放行（工具 `verdict: 'pass'` / 自查逐条通过）：只说明**交接边界**合法，可以继续原有的复制、领域校验与档案更新。
-- 阻断（工具 `verdict: 'block'` / 自查报出问题）：**不复制、不删 stage、不把任务说成完成**；把原始问题交回同一角色修正，或由总控处理明确的输入/环境缺口。
-- 工具报的是**逐条问题 + 结论**，不是退出码；无头侧的自查也要报出逐条结论，说不清的不算通过。
-- 工具返回里还带 `deliver/RESOURCES.md` 的**逐节摘要**（`sections`：每节的条目数、按域名的分布、内容指纹、`verified`）。汇报「几节、几条、都来自哪些站点」看它就够，**不必把清单读进上下文**；`verified` 由核验工具的指纹台账回答（不是角色说了什么）。**冻结的粒度是节**：某一节已定稿且 `verified`，下游（采图、课程设计）就能被派出去，不必等整份清单核完。
+- 放行（自查逐条通过）：只说明**交接边界**合法，可以继续原有的复制、领域校验与档案更新。
+- 阻断（自查报出问题）：**不复制、不删 stage、不把任务说成完成**；把原始问题交回同一角色修正，或由总控处理明确的输入/环境缺口。
+- 自查要报出逐条结论，说不清的不算通过。对 `deliver/RESOURCES.md` 的验收按节粒度核对：某一节已定稿且核验通过，下游（采图、课程设计）即可派发，不必等整份清单核完。
 
-交接门禁不替代大纲、图片库、课件与内容格式的领域校验（DSH 侧是四个 `studymate_validate_*` 工具；
-无头侧按 `<root>/schemas/*.schema.json` 与技能里的格式要求逐项自查）或真实代码测试。前者验证
+交接门禁不替代大纲、图片库、课件与内容格式的领域校验（按 `<root>/schemas/*.schema.json`、`lib/core/**` 纯函数规格与技能里的格式要求逐项自查）或真实代码测试。前者验证
 "谁交了什么、盘上是不是那一份"，后者验证"内容本身是否满足领域合同"。

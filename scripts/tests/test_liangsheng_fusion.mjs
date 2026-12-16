@@ -72,7 +72,6 @@ test('领域文档（GLOSSARY + ADR 0015~0017）与上游参考素材完整就�
   }
 
   for (const upstreamScript of [
-    'render_summary_map.py',
     'render_study_pdf.py',
     'compile_study_pdf.py',
     'summary-map.json',
@@ -470,9 +469,14 @@ test('形态一融合：边讲边画、复述双图 Diff、画面约定与思维
     'handoff-check',
     'needs_delayed_recheck',
     'verified_prerequisites',
+    'mistakes:',
+    'evidence:',
+    '-20261216-checkpoint.md',
   ]) {
     assert.ok(tutorHandoffRef.includes(marker), `liangsheng-tutor/references/handoff-template.md 缺少交接契约：${marker}`);
   }
+  assert.ok(tutorSkill.includes('-20261216-checkpoint.md'), 'liangsheng-tutor/SKILL.md 须明确时间戳置于 -checkpoint.md 之前');
+  assert.ok(tutorSkill.includes('`mistakes`/`evidence`'), 'liangsheng-tutor/SKILL.md 须同步约定断点 frontmatter 摘要字段');
 
   const controllerSkill = readText('skills', 'liangsheng', 'liangsheng-learning', 'SKILL.md');
   const controllerSyncRef = readText('skills', 'liangsheng', 'liangsheng-learning', 'references', 'dispatch-and-sync.md');
@@ -487,6 +491,8 @@ test('形态一融合：边讲边画、复述双图 Diff、画面约定与思维
     'handoff-apply',
     'sanitize-svg',
     'studymate export',
+    '留根暂存',
+    '尚未到最后一片',
   ]) {
     assert.ok(controllerSkill.includes(marker), `liangsheng-learning/SKILL.md 缺少总控融合与 CLI 契约：${marker}`);
   }
@@ -497,9 +503,31 @@ test('形态一融合：边讲边画、复述双图 Diff、画面约定与思维
     'handoff-check',
     'handoff-apply',
     'summary-map',
+    '多切片合批归档契约',
+    '绝不提前移入 `archive/`',
   ]) {
     assert.ok(controllerSyncRef.includes(marker), `liangsheng-learning/references/dispatch-and-sync.md 缺少派单/CLI 契约：${marker}`);
   }
+
+  for (const template of [controllerSyncRef, tutorHandoffRef]) {
+    assert.match(template, /part: "full"\r?\ntotal_parts: \["full"\]\r?\nhandoff_batch: "batch-1"/);
+    assert.match(template, /part: "p1"\r?\ntotal_parts: \["p1", "p2"\]\r?\nhandoff_batch: "batch-1"/);
+    assert.doesNotMatch(template, /part: "<full/);
+    assert.match(template, /verified_prerequisites:\s+- id: [^\n]+(?:\r?\n +point: [^\n]+)?\s+lesson_date: "\d{4}-\d\d-\d\d"\s+verified_at: "\d{4}-\d\d-\d\d"\s+passed: true\s+evidence: "独立/);
+  }
+  assert.match(controllerSkill, /工作区类 CLI.*export.*handoff-check.*handoff-apply.*始终显式传 .*--workspace.*summary-map.*sanitize-svg.*build-antigravity.*不传 .*--workspace/);
+  for (const text of [controllerSkill, controllerSyncRef]) {
+    assert.match(text, /失败分支.*不归档.*downgrades.*学习中.*复验\s*.*[\r\n]+.*通过分支.*ok: true/);
+    assert.doesNotMatch(text.slice(text.indexOf('通过分支')), /downgrades/);
+  }
+  const routing = readText('skills', 'platforms', 'antigravity', 'rules', 'AGENTS.md');
+  assert.match(routing, /开发维护豁免.*检查交接归 `liangsheng-learning`.*专场授课.*dispatch-.*checkpoint.*其余学习请求.*纯插件兜底.*`learning-system`/s);
+
+  const agyReadme = readText('skills', 'platforms', 'antigravity', 'README.md');
+  for (const marker of ['v3.1', 'teaching-playbook.md', 'studymate handoff-check', 'studymate handoff-apply']) {
+    assert.ok(agyReadme.includes(marker), `skills/platforms/antigravity/README.md 缺少 v3.1 契约：${marker}`);
+  }
+  assert.doesNotMatch(agyReadme, /6 关带学流程|v2\.0/, 'skills/platforms/antigravity/README.md 不应残留旧版 v2.0 / 6 关带学流程');
   assert.match(controllerSkill, /studymate\.mjs"\s+sanitize-svg/, 'liangsheng-learning/SKILL.md 须显式接入 studymate sanitize-svg CLI');
   assert.match(controllerSkill, /studymate\.mjs"\s+handoff-check/, 'liangsheng-learning/SKILL.md 须显式接入 studymate handoff-check CLI');
   assert.match(controllerSkill, /studymate\.mjs"\s+handoff-apply/, 'liangsheng-learning/SKILL.md 须显式接入 studymate handoff-apply CLI');

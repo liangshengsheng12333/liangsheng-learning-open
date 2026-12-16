@@ -9,19 +9,21 @@
        /阅读端本体（哈希核对，篡改立刻暴露）。
 
    还有一条**假阳性防线**：`data.js` 的载荷是 JSON，里面出现 `require(` 是课件正文
-   （讲 Node 的那一课、代码块里的示例），不该判失败——守卫只扫载荷之前那段导出器写的代码。
+   （讲 Node 的那一课、代码块里的示例），不该判失败——守卫扫描载荷前后导出器写的代码。
    ───────────────────────────────────────────────────────────────────────── */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { capture } from '../release/capture.mjs';
 import { fileURLToPath } from 'node:url';
 
 import { checkExport, readExportDir, scanLeaks, LEAK_RULES } from '../../lib/export/guard.ts';
-import { splitVendor } from '../../lib/export/page.ts';
+import { dataScript, splitVendor } from '../../lib/export/page.ts';
+import { planExport } from '../../lib/export/plan.ts';
 import { exportGuardRun } from '../release/export_guard.mjs';
+import { writeExportWorkspace } from './fixtures/export_workspace.mjs';
 import { tempDir } from './fixtures/tools.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -70,10 +72,11 @@ test('反证：注入一个 Node 专用依赖，构建期守卫必须失败', as
 });
 
 test('反证：命令行守卫 `--inject` 以退出码 1 结束（构建必须失败）', () => {
-  const clean = spawnSync(process.execPath, [GUARD_SCRIPT], { encoding: 'utf8' });
+  const runGuard = args => capture(process.execPath, [GUARD_SCRIPT, ...args]);
+  const clean = runGuard([]);
   assert.equal(clean.status, 0, clean.stderr);
   assert.match(clean.stdout, /没有泄漏/);
-  const leaked = spawnSync(process.execPath, [GUARD_SCRIPT, '--inject', 'host.js'], { encoding: 'utf8' });
+  const leaked = runGuard(['--inject', 'host.js']);
   assert.equal(leaked.status, 1, '注入之后构建步骤必须非零退出');
   assert.match(leaked.stderr, /host\.js:\d+ \[cjs-require\]/);
   assert.match(leaked.stderr, /构建必须失败/);
@@ -113,12 +116,16 @@ test('第三方包装被改 / 内容被换 / 阅读端本体被改：哈希核�
 });
 
 test('假阳性防线：data.js 载荷里的 require( 是课件正文，不算泄漏', () => {
-  const text = '/* 注释 */\nwindow.__STUDYMATE_EXPORT__ = {"lesson_md":"```js\\nconst fs = require(\'node:fs\');\\n```"};';
+  const text = dataScript({ library: { lesson_md: '";\nrequire("node:fs");\\' }, reference: {}, meta: {} });
   assert.deepEqual(scanLeaks([{ path: 'data.js', role: 'data', text }]), []);
   // 但**载荷之前**那段是导出器的代码，照扫
-  const leaked = '/* 注释 */\nvar x = require("node:fs");\nwindow.__STUDYMATE_EXPORT__ = {};';
+  const leaked = 'var x = require("node:fs");\n' + text;
   const hits = scanLeaks([{ path: 'data.js', role: 'data', text: leaked }]);
   assert.equal(hits.length, 2, `载荷之前的代码要扫出来：${JSON.stringify(hits)}`);
+  for (const suffix of ['\nrequire("node:fs")', ' process.exit(1)']) {
+    const injected = scanLeaks([{ path: 'data.js', role: 'data', text: text + suffix }]);
+    assert.ok(injected.some(hit => ['cjs-require', 'node-process'].includes(hit.rule)));
+  }
   // 载荷标记丢了 = data.js 被改过
   assert.ok(scanLeaks([{ path: 'data.js', role: 'data', text: 'window.其他 = {};' }])
     .some((violation) => violation.rule === 'data-payload'));
@@ -132,6 +139,56 @@ test('机器路径不许进产物（导出是能拷走、能分享的东西）',
   assert.equal(hits.length, 1);
   assert.equal(hits[0].rule, 'machine-path');
   assert.equal(hits[0].line, 1);
+
+  // Windows 路径三种常见形态（原串、POSIX `/` 形式、JSON 转义 `\\` 形式）全部拦下
+  const winPath = 'D:\\Users\\alice\\学习资料';
+  for (const [label, sample] of [
+    ['原生反斜杠', `path=${winPath}\n`],
+    ['POSIX 正斜杠', 'path=D:/Users/alice/学习资料\n'],
+    ['JSON 双反斜杠转义', '{"upstream":"D:\\\\Users\\\\alice\\\\学习资料\\\\react.js"}\n'],
+  ]) {
+    const found = scanLeaks(
+      [{ path: 'export.json', role: 'manifest', text: sample }],
+      { machinePaths: [winPath] },
+    );
+    assert.equal(found.length, 1, `${label} 必须被 machine-path 规则抓出`);
+    assert.equal(found[0].rule, 'machine-path');
+  }
+});
+
+test('自定义 STUDYMATE_REACT_DIR（路径不含 node_modules）不向 export.json 泄漏本机绝对路径', (t) => {
+  const root = tempDir(t, 'studymate-custom-react-');
+  const workspace = path.join(root, '学习资料');
+  fs.mkdirSync(workspace, { recursive: true });
+  writeExportWorkspace(workspace, { math: false });
+
+  const customReactDir = path.join(root, 'custom-react-bundle');
+  const writeVendor = (rel, body) => {
+    const full = path.join(customReactDir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, body, 'utf8');
+    return full;
+  };
+  const react = {
+    root: customReactDir,
+    source: '$STUDYMATE_REACT_DIR',
+    version: '0.0.0-custom',
+    react: writeVendor('react/cjs/react.production.js', 'exports.version = "0.0.0-custom";\n'),
+    reactDomCore: writeVendor('react-dom/cjs/react-dom.production.js', 'exports.version = "0.0.0-custom";\n'),
+    reactDom: writeVendor('react-dom/cjs/react-dom-client.production.js', 'exports.createRoot = function () {};\n'),
+    scheduler: writeVendor('scheduler/cjs/scheduler.production.js', 'exports.unstable_now = function () { return 0; };\n'),
+  };
+
+  const plan = planExport({ workspace, react });
+  const manifestProduct = plan.products.find((product) => product.path === 'export.json');
+  assert.ok(manifestProduct && typeof manifestProduct.text === 'string');
+  for (const entry of plan.manifest.third_party) {
+    assert.equal(path.isAbsolute(entry.upstream), false, `upstream 不得为绝对路径：${entry.upstream}`);
+    assert.equal(entry.upstream.includes('custom-react-bundle'), false, `upstream 泄漏自定义目录：${entry.upstream}`);
+  }
+  const report = checkExport(plan.products, plan.manifest, { machinePaths: [workspace, customReactDir] });
+  assert.deepEqual(report.violations, [], `不应有路径泄漏：${JSON.stringify(report.violations)}`);
+  assert.deepEqual(report.manifestProblems, []);
 });
 
 test('asset 是二进制，不进规则扫描', () => {

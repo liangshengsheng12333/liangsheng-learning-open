@@ -1,4 +1,4 @@
-// Adapt the exported Antigravity plugin without modifying source DSH skills,
+// Adapt the exported Antigravity plugin without modifying source skills,
 // which remain the single authority for teaching content, evidence rules, and file ownership.
 import {
   AGY_HOST_GUIDE,
@@ -10,8 +10,27 @@ import {
   roleBoundary,
   roleStagePlaceholder,
 } from './antigravity-interaction.mjs';
-import { getOpenAiSkillDescription } from '../openai/openai-skill-ui.mjs';
 import { normalizeLfText } from '../shared/docs-payload.mjs';
+
+const SKILL_DESCRIPTIONS = new Map([
+  ['learning-system', 'StudyMate 内部总控协议：由顶层入口 liangsheng-learning 按需加载（仅在未安装双顶层 Skill 的纯插件模式或被显式指定时作为兜底总控），负责建课盘问、5 角色调度与档案规则；不与 liangsheng-learning / liangsheng-tutor 竞争自动触发。'],
+  ['curriculum-designer', 'StudyMate 课程设计角色：由学习总控派工，根据已确认的学习目标、基础和资料清单设计或调整课程大纲与实验节点；不直接接管用户对话。'],
+  ['resource-scout', 'StudyMate 资料收集角色：由学习总控派工，为指定科目收集权威教材与官方文档，交付资料清单和证据缺口；不直接接管用户对话。'],
+  ['image-scout', 'StudyMate 采图角色：由学习总控派工，从指定资料站点收集课件图片并记录来源、许可与图片索引；不直接接管用户对话。'],
+  ['learning-coach', 'StudyMate 讲解角色：由学习总控派工，为指定课程节点撰写讲解、配图与题目锚点；不出题、不写实验任务，不直接接管用户对话。'],
+  ['practice-evaluator', 'StudyMate 出题评估角色，题目的唯一 owner：由学习总控派工，按课程锚点设计题目和实验任务，依据学生真实作答与运行证据评估；不直接接管用户对话。'],
+  ['learning-discovery', 'StudyMate 方向探索内部规范：学生不知道学什么或主动要求帮选方向时，由学习总控亲自执行探索访谈、给候选方向并在确认后交接原建课流程。明确科目与恢复学习不进入探索。'],
+  ['record-keeping', 'StudyMate 档案维护内部规范：由学习总控读取并执行，规定共享记忆、三档学习进度、误解记录、作答数据的只读视角与学习记录的文件归属和更新规则。'],
+  ['lesson-design', 'StudyMate 课件设计内部规范：供学习总控和讲解角色读取，规定课件结构、内容块、行文与配图要求；不承担用户的独立设计任务。'],
+  ['layered-practice', 'StudyMate 练习设计内部规范：供学习总控和出题评估角色读取，规定练习层级、题型、实验任务与判分要点；由出题评估角色执行出题。'],
+  ['evidence-check', 'StudyMate 学习证据内部规范：供学习总控和出题评估角色读取，对照课程目标与判分要点核验学生真实产物；不把口头确认视为通过证据。'],
+  ['local-qa', 'StudyMate 局部答疑内部规范：在当前教学或学习总控窗口就地回答选中或贴回的局部疑问（≤ 200 字），不派角色、不安排课程、也不写误解记录。'],
+]);
+
+/** 12 个角色与内部规范技能的发现描述映射（未知技能保留源 description）。 */
+export function getSkillDescription(name, original) {
+  return SKILL_DESCRIPTIONS.get(name) ?? original;
+}
 
 // Antigravity 的 agent frontmatter 里写错工具名会让子代理卡住（官方子代理文档的已知问题），
 // 所以这里只放官方文档点名的工具；`invoke_subagent` 是官方子代理文档点名的派工工具（嵌套上限 10 层），
@@ -201,7 +220,7 @@ function applyCommonRewrites(text) {
     )
     .replaceAll(
       '`checks` 记录本轮真实跑的 `studymate_validate_curriculum` 结果',
-      '`checks` 如实记录本轮按 `<root>/schemas/curriculum.schema.json` 与 `progress.schema.json` 逐项自查的结果（缺可执行脚本时如实写明“手工自查结论”，绝不虚构工具输出）',
+      '`checks` 只记录本轮实际运行的机器检查，没有时填 `[]`。另在汇报中给出按 `<root>/schemas/curriculum.schema.json` 与 `progress.schema.json` 核对的手工自查结论，绝不虚构工具输出',
     )
     .replaceAll(
       '（硬要求，`studymate_validate_pool` 会逐条机器校验）',
@@ -275,7 +294,6 @@ function applyCommonRewrites(text) {
     .replaceAll('`ask_user_question`', '`ask_question`')
     .replaceAll('（offset/limit/grep）', '（分段读取/文本搜索）')
     .replaceAll('`lib/core/rules.ts`', '`<ENGINE_ROOT>/lib/core/rules.ts`')
-    .replaceAll('`lib/lab/runner.ts`', '`<ENGINE_ROOT>/lib/lab/runner.ts`')
     .replaceAll('<workspace>/.learning/', '<LEARN_WORKSPACE>/.learning/');
 }
 
@@ -306,7 +324,7 @@ function adaptAntigravityController(body) {
   result = replaceRequired(
     result,
     /^- \*\*机械步骤归工具\*\*[^\n]+/m,
-    '- **机械步骤归宿主做法**：本宿主没有原生工具，也没有引擎脚本；按「Antigravity 宿主约定」逐项自查并把结论如实报出（不假装调用过工具、不凭空说“已通过校验”），导出用本地 CLI `studymate export --workspace "<LEARN_WORKSPACE>"`（或 `node "<ENGINE_ROOT>/bin/studymate.mjs" export --workspace "<LEARN_WORKSPACE>"`），复盘导图用 `studymate summary-map`。',
+    '- **机械步骤归宿主做法**：工作区交接与导出使用本地 CLI，角色产物和课程内容按「Antigravity 宿主约定」逐项自查并把结论如实报出（不假装调用过工具、不凭空说“已通过校验”），导出用本地 CLI `studymate export --workspace "<LEARN_WORKSPACE>"`（或 `node "<ENGINE_ROOT>/bin/studymate.mjs" export --workspace "<LEARN_WORKSPACE>"`），复盘导图用 `studymate summary-map`。',
     'controller mechanics bullet'
   );
 
@@ -418,11 +436,13 @@ function adaptAntigravityController(body) {
 
   result = replaceRequired(result, /直接进下一节点[^\n]*/,
     '按第 9 步衔接下一节点', 'next node handoff');
-  result = replaceRequired(result, /→ 开始第一课（仍按「对话节奏」问"开始吗"）[^\n]*/,
+  result = replaceRequired(result, /→ 开始第一课（仍按「对话节奏」问"开始吗"）/,
     '→ 按用户已表达的范围继续第一课或交付大纲', 'parallel chain end');
-  result = replaceRequired(result, /^4\. \*\*课件交给学生\*\*[^\n]+/m,
-    '4. **课件交给学生**：在回复中输出课件的**绝对路径超链接**（`[打开课件](file://...)`），并可在 `<appDataDir>/brain/<conversation-id>/` 写入伴读 Artifact；按“Antigravity 对话衔接”交付当前材料与一个学生行动',
+  result = replaceRequired(result, /让他从侧边栏切到阅读端打开这一课/,
+    '在回复中输出课件的**绝对路径超链接**（`[打开课件](file://...)`），并可在 `<appDataDir>/brain/<conversation-id>/` 写入伴读 Artifact',
     'page delivery');
+  result = replaceRequired(result, /再按「对话节奏」给下一步/,
+    '再按“Antigravity 对话衔接”交付当前材料与一个学生行动', 'page delivery action');
   result = replaceRequired(result, /^1\. \*\*你亲自确认\*\*[^\n]*/m,
     '1. **核对变更意图**：学生明确要求从 A 改成 B 就执行该范围变更；目标含糊或扩大范围时调用 `ask_question` 澄清一次',
     'mission change intent');
@@ -494,7 +514,7 @@ export function adaptAntigravitySkill(content, name) {
     );
     adaptedBody = replaceRequired(
       adaptedBody,
-      /\*\*文件一变阅读端自己就更新\*\*，所以也没有"刷新主页"这回事。/,
+      /\*\*学习文件变更后重新导出离线网页\*\*。/,
       '**本宿主无内嵌阅读端，课完或修改学习文件后运行 `studymate export --workspace "<LEARN_WORKSPACE>"` 刷新离线网页**。',
       'record-keeping offline export refresh'
     );
@@ -510,7 +530,6 @@ export function adaptAntigravitySkill(content, name) {
       '`current` 按学生明确选择更新，有歧义才澄清',
       'record-keeping project current confirmation'
     );
-    adaptedBody = adaptedBody.replaceAll('阅读端的问答面板不写误解记录', '局部答疑就地解答、不写误解记录');
     adaptedBody = replaceRequired(
       adaptedBody,
       /单元复盘 SVG 导图同步归档至科目 `reference\/`。/,
@@ -524,7 +543,7 @@ export function adaptAntigravitySkill(content, name) {
     adaptedBody = replaceRequired(
       adaptedBody,
       /^学生在阅读端选中一段看不懂的文本\/代码\/报错提问时[^\n]+/m,
-      'Antigravity 离线导出页不含 DSH 内嵌问答面板；学生在学习或阅读离线课件时截取一段看不懂的文本/代码/报错贴回提问时，由当前教学窗口（讲师/总控）直接就地解答、**不写误解记录**，也不打断当前主线节奏。',
+      'Antigravity 离线导出页不含内嵌问答面板；学生在学习或阅读离线课件时截取一段看不懂的文本/代码/报错贴回提问时，由当前教学窗口（讲师/总控）直接就地解答、**不写误解记录**，也不打断当前主线节奏。',
       'Antigravity local-qa opening'
     );
     adaptedBody = replaceRequired(
@@ -562,9 +581,7 @@ export function adaptAntigravitySkill(content, name) {
   else if (description.startsWith("'") && description.endsWith("'")) {
     description = description.slice(1, -1).replaceAll("''", "'");
   }
-  description = name === 'learning-system'
-    ? 'StudyMate 内部总控协议：由顶层入口 liangsheng-learning 按需加载（仅在未安装双顶层 Skill 的纯插件模式或被显式指定时作为兜底总控），负责建课盘问、5 角色调度与档案规则；不与 liangsheng-learning / liangsheng-tutor 竞争自动触发。'
-    : getOpenAiSkillDescription(name, description);
+  description = getSkillDescription(name, description);
   const cleanFrontmatter = `name: ${name}\ndescription: ${JSON.stringify(description)}`;
 
   if (name === 'learning-system') {
@@ -592,8 +609,8 @@ export function adaptAntigravityAgent(skillContent, name) {
   const { body } = splitFrontmatter(skillContent);
   const tools = AGENT_TOOLS[name] || ['view_file', 'write_to_file', 'run_command'];
   const displayName = AGENT_DISPLAY_NAMES[name] || `StudyMate · ${name}`;
-  // 角色描述的唯一出处是技能元数据（openai-skill-ui 的 skills 表）——与技能描述同一份，别再抄一遍。
-  const description = getOpenAiSkillDescription(name, `StudyMate ${name} 角色`);
+  // 角色描述的唯一出处是 SKILL_DESCRIPTIONS 映射表——与技能描述同一份，别再抄一遍。
+  const description = getSkillDescription(name, `StudyMate ${name} 角色`);
   const rolePrompt = (ROLE_PROMPTS[name] || '').replace('{{TOOL_GUIDE}}', toolGuide(name));
 
   const yamlTools = tools.map(t => `  - ${t}`).join('\n');

@@ -1,11 +1,7 @@
-/* 验收 #105 · 右栏「问答」面板 = 宿主的一条真会话（阅读端 `lib/client.js`）
-   ────────────────────────────────────────────────────────────────────────
-   面板原来是「一次一问一答」的表单：点「问一句」→ POST `/api/studymate/ask` → 一段回答。
-   这条票把它换成宿主的一条真会话，于是这份套件钉的四件事全变了：
+/* 右栏问答与离线交接。无会话服务或离线时只展示提问指引。
+   具备完整服务时验证宿主嵌入路径：
 
-     1. **建会话走宿主半**：面板 POST 的是 `/api/studymate/qa/session`，请求体只有
-        `{subject, node}`（拼标题用）——**没有** messages / history / sessionId 这些「面板自己
-        背会话」的痕迹（旧契约的化身，见 #79 那条套件）；
+     1. 建会话只发送科目、节点与课件定位字段，不发送消息历史；
      2. **retain 那条会话**：`sessions.retain(id, { source: 'studymateAsk' })`——`mainView`
         是宿主判「谁是当前会话」的标签，借了它会顶掉学生正在看的会话，所以逐字断言不是它；
      3. **嵌的是宿主正文**：`SessionProvider` 包着 `conversation.content`（`variant:'embedded'`），
@@ -21,13 +17,8 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  clientInternals, drainEffects, findByProp, loadClient, renderWithState, resetHookState, setHookState,
+  clientInternals, viewText, drainEffects, findByProp, loadClient, renderWithState, resetHookState, setHookState,
 } from './fixtures/client_harness.mjs';
-// 宿主半那一份拼法（客户端 import 不了 lib/ask/**：它是零构建的浏览器文件，自己写了一份）
-import {
-  ASK_SESSION_PREFIX as HOST_PREFIX, ASK_SESSION_SEP as HOST_SEP,
-  isAskSessionTitle as hostIsAskSessionTitle, titleForAskSession as hostTitleForAskSession,
-} from '../../lib/ask/index.ts';
 
 const internals = clientInternals();
 const {
@@ -162,23 +153,6 @@ test('#105 标题：拼法与宿主半逐字一致（缺哪节少写哪节），
   assert.equal(isAskSessionTitle(undefined), false, 'title 是可缺的：认不出就是「没有上一段」');
 });
 
-test('#105 防漂移：宿主半拼出来的标题，客户端必须逐字认得（同一份前缀，两个文件）', () => {
-  // 这份判据是「注释祈祷」的替代品：客户端那份重复实现漂了，症状是「上一段会话」列不出来
-  // 或列出别人的会话——很难查。所以拿宿主半的拼法去喂客户端的识别，逐条对上。
-  assert.equal(ASK_SESSION_PREFIX, HOST_PREFIX, '两边的前缀字面量不一致');
-  assert.equal(ASK_SESSION_SEP, HOST_SEP, '两边的分隔符不一致');
-  for (const [subject, node] of [['数学', '0003-变量'], ['网络', '子网与掩码'], ['', ''], ['  数学  ', ' 变量 ']]) {
-    const title = hostTitleForAskSession(subject, node);
-    assert.equal(titleForAskSession(subject, node), title, `两边的拼法不一致：「${title}」`);
-    assert.equal(isAskSessionTitle(title), true, `客户端认不出宿主拼出来的「${title}」`);
-    assert.equal(hostIsAskSessionTitle(title), true);
-  }
-  // 反证：宿主不认的，客户端也不许认
-  for (const title of ['答疑解惑', '学习 · 数学', '', undefined]) {
-    assert.equal(isAskSessionTitle(title), hostIsAskSessionTitle(title), `对「${title}」两边判得不一样`);
-  }
-});
-
 test('#105 上一段会话：只列答疑会话，用 title 不用会退化成项目名的 displayTitle', () => {
   const rows = [
     { id: 'learn-1', title: '学习 · 计算机网络', displayTitle: '学习 · 计算机网络', updatedAt: 300 },
@@ -212,7 +186,7 @@ test('#105 注册：main 声明了非 root 子座位（不然永远拿不到 Ses
 
 /* ══ 三、建会话：走宿主半那条路由，请求体里没有会话 ═══════════════════════ */
 
-test('#105 建会话：面板 POST /api/studymate/qa/session，请求体只有 {subject, node}', async () => {
+test('#105 建会话：面板 POST /api/studymate/qa/session，请求体只含科目、节点与课件定位字段', async () => {
   reply = { available: true, ok: true, sessionId: 'qa-1', title: TITLE, renamed: true, memoryInjected: true };
   const kit = fakeKit();
   resetHookState();
@@ -301,7 +275,8 @@ test('#105 嵌正文：SessionProvider 包着 conversation.content（embedded）
 
 test('#105 没有宿主标准件时如实说明（嵌不了就说嵌不了，不是白屏）', () => {
   const text = renderText(frame({ sessionId: 'qa-9', reference: { sessionId: 'qa-9', release() {} } }), { hostKit: null });
-  assert.ok(text.includes('嵌不了宿主会话'), text);
+  assert.match(text, /Antigravity.*学习窗口/);
+  assert.doesNotMatch(text, /新对话|上一段会话/);
 });
 
 /* ══ 六、上一段会话与当前那条 ═════════════════════════════════════════════ */
@@ -364,4 +339,56 @@ test('#105 入口：顶部有「新对话」与「上一段会话」', () => {
   assert.equal(findByProp(tree, 'data-proto', 'qa-history').length, 1);
   const text = renderText(frame());
   assert.ok(text.includes('这条会话住在宿主里'), '没说明这段会话住在哪儿：' + text);
+});
+
+test('无会话服务、渲染能力不全或离线时只展示提问指引，挂载不请求会话', () => {
+  for (const [service, kit, offline] of [
+    [null, fakeKit().kit, false], [{}, fakeKit().kit, false],
+    [sessions, null, false], [sessions, fakeKit().kit, true],
+  ]) {
+    loadClient().plugin.apply({ sessions: service, offline, slots: { inject() {}, register() {} } });
+    resetHookState();
+    try {
+      const tree = AskPanel({ subject: SUBJECT, node: NODE, hostKit: kit });
+      drainEffects();
+      assert.deepEqual(calls, []);
+      assert.match(viewText(tree), /Antigravity.*学习窗口/);
+      for (const action of ['qa-new', 'qa-history']) assert.equal(findByProp(tree, 'data-proto', action).length, 0);
+    } finally { resetHookState(); }
+  }
+});
+
+test('资料区无写入服务时保留已有资料入口，只提示去授课窗补充', () => {
+  const subject = { ...SUBJECT, reference: [{ title: '资料甲', path: 'a.md', ext: '.md' }] };
+  const text = renderWithState(internals.ReferenceSection, { subject });
+  assert.match(text, /资料甲/);
+  assert.match(text, /只读.*Antigravity.*授课窗/);
+  assert.doesNotMatch(text, /加一份|保存到 reference|写进科目/);
+});
+
+test('导出标记优先于宿主服务和能力声明，不建会话、不运行实验、不写作答', () => {
+  let entry;
+  let api;
+  const win = { __STUDYMATE_EXPORT__: true, __ModuleLoader__: { load(value) { entry = value; } } };
+  const effects = [];
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useState: (initial) => [initial, () => {}],
+    useRef: (current) => ({ current }),
+    useEffect: (fn) => effects.push(fn),
+  };
+  new Function('window', 'document', 'globalThis', loadClient().source)(win, undefined, {
+    __studymate_client_internals(value) { api = value; },
+  });
+  const plugin = entry.factory(() => react);
+  plugin.apply({
+    sessions, capabilities: { labRun: true, tasks: true, attempts: true },
+    slots: { inject() {}, register() {} },
+  });
+  const tree = api.AskPanel({ subject: SUBJECT, node: NODE, hostKit: fakeKit().kit });
+  for (const effect of effects) effect();
+  assert.deepEqual(calls, []);
+  assert.match(viewText(tree), /Antigravity.*学习窗口/);
+  assert.equal(api.canRunLab(), false);
+  assert.equal(api.canWriteAttempts(), false);
 });

@@ -1,22 +1,18 @@
 /* ─────────────────────────────────────────────────────────────────────────
    StudyMate · Host 数据层 —— **路径包含判据**（全仓唯一一份）
 
-   判「这个路径在不在那个目录里」的地方一共有四处，原来各写一份、三种写法：
+   判「这个路径在不在那个目录里」的地方原来各写一份、写法不一：
 
      · `lib/data/reference.ts` 与 `lib/data/assets.ts`（逐字节相同的两份）——前后补分隔符再比；
-     · `lib/export/run.ts` —— `path.relative` 之后看是不是 `..` 开头；
-     · `lib/lab/sandbox.ts` 的 `isWithin` —— 补分隔符，但先判 `root` 自己带不带分隔符。
+     · `lib/export/run.ts` —— `path.relative` 之后看是不是 `..` 开头。
 
-   三种写法在正常输入上同解，但在边上不同解：`root` 自己带尾分隔符时「补分隔符」那份
+   几种写法在正常输入上同解，但在边上不同解：`root` 自己带尾分隔符时「补分隔符」那份
    会把 `root` 本身判在外面，`path.relative` 那份不会。安全边界**最不该**有的就是「换一处
    调用就换一个答案」——所以收成一份，判据只此一条。
 
-   为什么放在 `lib/`（域 `lib`）而不是 `lib/host/` 或 `lib/core/`：
+   为什么放在 `lib/util/` 而不是 `lib/core/`：
      · `lib/core/**` 是纯函数域，一个 `node:*` 都不许 import，而这里要 `node:path` / `node:fs`；
-     · 放 `lib/host/` 会让 `lib/*.ts`（reference / assets 都在域 `lib`）反向 import 域 `host`，
-       而 `host` 自己要读 `lib` 的数据层——域图立刻成环（`test_architecture_boundaries.mjs` 会红）。
-   四个调用点所在的域（`lib` / `export` / `lab`）本来就都允许 import `lib`，所以这里是唯一
-   一个不新增任何跨域边、也不成环的落点。
+     · `data` 与 `export` 两个域都允许 import `util`，不新增反向边也不成环。
    ───────────────────────────────────────────────────────────────────────── */
 
 import fs from 'node:fs';
@@ -51,7 +47,8 @@ export function realPathOf(target: string): string | null {
     try {
       const real = fs.realpathSync(current);
       return tail.length === 0 ? real : path.join(real, ...tail);
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null;
       const parent = path.dirname(current);
       if (parent === current) return null; // 走到根都不存在
       tail.unshift(path.basename(current));
@@ -71,4 +68,77 @@ export function isWithinReal(realRoot: string | null, target: string): boolean {
   if (typeof realRoot !== 'string' || realRoot === '') return false;
   const realTarget = realPathOf(target);
   return realTarget !== null && isWithin(realRoot, realTarget);
+}
+
+/** 检查路径在根目录之后的全部段名是否不含 Windows 非法字符（ADS 冒号、尾点、尾空格）。 */
+export function hasValidPathParts(target: string): boolean {
+  if (process.platform !== 'win32') return true;
+  const absolute = path.resolve(target);
+  const root = path.parse(absolute).root;
+  const rest = absolute.slice(root.length);
+  if (!rest) return true;
+  for (const part of rest.split(path.sep)) {
+    if (part && /:|[. ]$/.test(part)) return false;
+  }
+  return true;
+}
+
+/**
+ * 逐级检查路径不经过符号链接/联接，且全部分量不含 Windows 非法字符。
+ * 传入 `(base, target)` 时仅检查 `base` 之下的相对分量（避免误拒 macOS `/var -> /private/var` 等系统祖先软链）；
+ * 仅传 `(target)` 时从文件系统根逐级检查并确认 `realPathOf(target)` 与指定路径一致。
+ */
+export function isDirectPath(target: string): boolean;
+export function isDirectPath(base: string, target: string): boolean;
+export function isDirectPath(baseOrTarget: string, maybeTarget?: string): boolean {
+  if (maybeTarget !== undefined) {
+    const absBase = path.resolve(baseOrTarget);
+    const absTarget = path.resolve(maybeTarget);
+    if (!isWithin(absBase, absTarget)) return false;
+    if (!hasValidPathParts(absTarget)) return false;
+    const rel = path.relative(absBase, absTarget);
+    const parts = rel === '' ? [] : rel.split(path.sep).filter(Boolean);
+    let current = absBase;
+    for (const part of parts) {
+      current = path.join(current, part);
+      const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+      if (!stat) break;
+      if (stat.isSymbolicLink()) return false;
+    }
+    const realBase = realPathOf(absBase);
+    const realTarget = realPathOf(absTarget);
+    if (realBase === null || realTarget === null) return false;
+    const expected = rel === '' ? realBase : path.join(realBase, rel);
+    return path.relative(expected, realTarget) === '';
+  }
+  const absolute = path.resolve(baseOrTarget);
+  if (!hasValidPathParts(absolute)) return false;
+  const root = path.parse(absolute).root;
+  let current = root;
+  for (const part of absolute.slice(root.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!stat) break;
+    if (stat.isSymbolicLink()) return false;
+  }
+  const real = realPathOf(absolute);
+  return real !== null && path.relative(absolute, real) === '';
+}
+
+/** 从真实工作区根锚定 `.learning` → `subjects`，拒绝将二者联接到工作区外的链接或非法分量。 */
+export function resolveWorkspacePaths(workspace: string): { root: string; learningDir: string; subjectsDir: string } | null {
+  if (typeof workspace !== 'string' || !workspace) return null;
+  if (!hasValidPathParts(workspace)) return null;
+  const root = realPathOf(workspace);
+  if (!root || !hasValidPathParts(root)) return null;
+  const learningDir = path.join(root, '.learning');
+  const subjectsDir = path.join(learningDir, 'subjects');
+  if (!isDirectPath(root, subjectsDir)) return null;
+  return { root, learningDir, subjectsDir };
+}
+
+/** subjectDir 的工作区前缀由数据层解析为真实路径。Windows 盘符与目录大小写不应分裂同一台账。 */
+export function workspaceKeyOf(subjectDir: string): string {
+  const root = path.resolve(subjectDir, '../../..');
+  return process.platform === 'win32' ? root.toLowerCase() : root;
 }

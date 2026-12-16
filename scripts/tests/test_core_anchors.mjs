@@ -200,14 +200,20 @@ test('poolKeyLines：按 JSON 的真实位置给键行号，题面里出现同�
   assert.equal(lines.get('真键'), 2);      // 旧实现（文本搜索）会报第 4 行——题面那一行
   assert.equal(lines.get('另一个'), 8);
 
-  // 值里嵌了对象时不能把内层键当外层键（这里两个都记，但各在自己的位置）
+  // 仅记录顶层锚点键：值里嵌的对象键（如题面字段 q）不会误当成顶层键，也不覆盖同名顶层键
   const nested = poolKeyLines('{\n  "外层": [\n    { "q": "x" }\n  ]\n}\n');
   assert.equal(nested.get('外层'), 2);
-  assert.equal(nested.get('q'), 3);
-  assert.equal(nested.size, 2);
+  assert.equal(nested.has('q'), false);
+  assert.equal(nested.size, 1);
 
-  // 转义与多行字符串：行号要跟着真实换行走
+  // 数组逗号后的字符串即使与后续顶层键同名，也不能把数组元素行号错报成键行号
+  const arrayComma = poolKeyLines('{\n  "甲": [\n    "第一项",\n    "尾"\n  ],\n  "尾": []\n}\n');
+  assert.equal(arrayComma.get('甲'), 2);
+  assert.equal(arrayComma.get('尾'), 6);
+
+  // 转义与多行字符串：行号要跟着真实换行走；非法 JSON 静默回空 Map
   const escaped = poolKeyLines('{\n  "带\\"引号": [\n    "第一行\\n第二行"\n  ],\n  "尾": []\n}\n');
   assert.equal(escaped.get('带"引号'), 2);
   assert.equal(escaped.get('尾'), 5);
+  assert.equal(poolKeyLines('{ bad json').size, 0);
 });

@@ -8,8 +8,7 @@
    两边数据都不手抄：
      · 我们的 token 块：从 lib/client.js 的内联 CSS 里解析（scripts/tests/fixtures/client-css.mjs）；
      · 宿主的取值：scripts/tests/fixtures/host-theme-tokens.json（宿主主题的 token 快照，
-       `_source` 里记着包名、版本与出处）。设了 STUDYMATE_DSH_PACKAGE 时会就地重新解析
-       宿主主题与快照核对，对不上就红——这样快照不会悄悄过期。
+       `_source` 里记着包名、版本与出处）。
 */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,7 +16,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 
-import { extractCss, parseTokenBlock, parseHostTheme, scanColorUsages, resolve, over, contrast } from './fixtures/client-css.mjs';
+import { extractCss, parseTokenBlock, scanColorUsages, resolve, over, contrast } from './fixtures/client-css.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -131,21 +130,6 @@ test('CSS 里引到的每个 --dsw-alias-* 宿主都真的有定义', () => {
   }
   assert.deepEqual(missing, [], `CSS 引了宿主没有定义的 token：\n  ${missing.join('\n  ')}`);
   assert.ok(referenced.size >= 20, `引到的宿主 token 只有 ${referenced.size} 个，扫漏了？`);
-});
-
-test('宿主快照没有过期（设了 STUDYMATE_DSH_PACKAGE 时才核对）', (t) => {
-  const pkgRoot = process.env.STUDYMATE_DSH_PACKAGE;
-  if (!pkgRoot) return t.skip('未指定 STUDYMATE_DSH_PACKAGE：跳过与真实宿主的核对');
-  const themeFile = path.join(pkgRoot, 'node_modules', '@deepseek-ai', 'dsh-client-ui-theme', 'lib', 'client.js');
-  if (!fs.existsSync(themeFile)) return t.skip(`没找到宿主主题文件：${themeFile}`);
-  const live = parseHostTheme(fs.readFileSync(themeFile, 'utf8'));
-  const drift = [];
-  for (const mode of ['light', 'dark']) {
-    for (const [name, value] of live[mode]) {
-      if (SNAPSHOT[mode][name] !== value) drift.push(`${mode} ${name}: 快照 ${SNAPSHOT[mode][name]} ≠ 宿主 ${value}`);
-    }
-  }
-  assert.deepEqual(drift, [], `宿主 token 变了，重新生成 scripts/tests/fixtures/host-theme-tokens.json：\n  ${drift.join('\n  ')}`);
 });
 
 /* ── 主断言：文本 token × 表面 ──────────────────────────────────────────── */

@@ -16,23 +16,15 @@
 
    数据现造现弃（ADR-0009）。 */
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 
 import { ROUTE_ERROR_CODES, errorBody, routeError } from '../../lib/data/route-envelope.ts';
-import { handleAttempts } from '../../lib/routes/attempts-route.ts';
-import { runRouteRequest } from '../../lib/lab/route.ts';
 
 const ROOT = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const CODES = new Set(ROUTE_ERROR_CODES);
-
-/* 这一条套件只验**形状**，所以把 DSH_HOME 指到一个空目录：没有工作区，作答路由的前两道
-   关（方法 → 工作区）就够走到「失败也是同一个信封」了，不必现造一份工作区。 */
-process.env.DSH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'studymate-envelope-'));
-test.after(() => fs.rmSync(process.env.DSH_HOME, { recursive: true, force: true }));
 
 /* ── 1. 形状 ──────────────────────────────────────────────────────────── */
 
@@ -52,36 +44,6 @@ test('routeError 把同一个信封包成 HTTP 响应，状态码原样带出去
   assert.deepEqual(await response.json(), { ok: false, error: { code: 'version-conflict', message: '别处刚改过' } });
 });
 
-test('作答路由：每一条失败路径都回同一个信封（含 405 / 500 / 400）', async () => {
-  const request = (init) => new Request('http://127.0.0.1/api/studymate/attempts', init);
-  const cases = [
-    [405, request({ method: 'GET' })],
-    [500, request({ method: 'POST', body: '{}' })],   // 没有工作区（DSH_HOME 指向空目录）
-  ];
-  for (const [status, init] of cases) {
-    const response = await handleAttempts(init);
-    assert.equal(response.status, status);
-    const body = await response.json();
-    assert.equal(body.ok, false, `HTTP ${status} 的信封少了 ok:false`);
-    assert.equal(typeof body.error, 'object');
-    assert.ok(CODES.has(body.error.code), `HTTP ${status} 的码「${body.error.code}」不在词表里`);
-    assert.ok(body.error.message.length > 0, `HTTP ${status} 的 message 是空的：学生看不到能自救的话`);
-    // 旧形状的两个特征：error 是字符串、message 在顶层
-    assert.equal(typeof body.error, 'object');
-    assert.equal(body.message, undefined, 'message 只许在 error 里（顶层那份是旧形状）');
-  }
-});
-
-test('实验代跑路由：坏请求回同一个信封', async () => {
-  const response = await runRouteRequest({ subject: 'demo' });
-  assert.equal(response.status, 400);
-  const body = await response.json();
-  assert.deepEqual(Object.keys(body).sort(), ['error', 'ok']);
-  assert.equal(body.ok, false);
-  assert.ok(CODES.has(body.error.code));
-  assert.ok(body.error.message.length > 0);
-});
-
 /* ── 2. 词表：调用点用了表外的码就红 ───────────────────────────────────── */
 
 /** 扫一份源码里所有「造信封」的调用点，取出**字面量**码。
@@ -91,7 +53,7 @@ function literalCodesIn(source) {
   const found = [];
   const patterns = [
     /routeError\(\s*\d+\s*,\s*'([a-z][a-z0-9-]*)'/g,
-    /errorBody\(\s*'([a-z][a-z0-9-]*)'/g,
+    /(?:errorBody|errorEnvelope)\(\s*'([a-z][a-z0-9-]*)'/g,
     /badRequest\(\s*'([a-z][a-z0-9-]*)'/g,
     /refusal\(\s*\d+\s*,\s*'([a-z][a-z0-9-]*)'/g,
     /errorView\(\s*'([a-z][a-z0-9-]*)'/g,
@@ -123,7 +85,8 @@ test('词表是唯一一份：源码里用到的码一个都不许在表外', ()
       used.get(code).push(file);
     }
   }
-  assert.ok(used.size >= 10, `只扫到 ${used.size} 个码，扫描器可能已经失效`);
+  assert.ok(used.size >= 12, `只扫到 ${used.size} 个码，扫描器可能已经失效`);
+  for (const code of ['read-only', 'not-found', 'internal']) assert.ok(used.get(code)?.includes('lib/export/page.ts'), code);
   const unknown = [...used].filter(([code]) => !CODES.has(code)).map(([code, where]) => `${code}（${where[0]}）`);
   assert.deepEqual(unknown, [], `这些码不在 ROUTE_ERROR_CODES 里——加进词表，或者改用已有的码：\n${unknown.join('\n')}`);
   // 反证：判据不空转——表外的码必须被抓出来

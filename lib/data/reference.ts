@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { isWithin, isWithinReal, realPathOf } from '../util/paths.ts';
+import { isWithin, isWithinReal, realPathOf, resolveWorkspacePaths, workspaceKeyOf } from '../util/paths.ts';
 import { errorBody } from './route-envelope.ts';
 import type { RouteErrorEnvelope } from './route-envelope.ts';
 
@@ -78,7 +78,7 @@ export interface ReferenceEntry {
   added_at: string;
 }
 
-/** 拒绝写入：HTTP 语义由 bin/dsh-plugin.ts 映射成状态码。reference/version 是冲突时顺手带回去的当前清单。
+/** 拒绝写入：回执携带状态码。reference/version 是冲突时顺手带回去的当前清单。
  *  形状就是阅读端路由的唯一错误信封（`lib/data/route-envelope.ts`）：`error` 是 `{ code, message }`。 */
 export interface ReferenceRefusal extends RouteErrorEnvelope {
   status: number;
@@ -128,7 +128,10 @@ function isSkippedName(name: string): boolean {
 function subjectDirOf(workspace: unknown, subject: unknown): string | null {
   if (typeof workspace !== 'string' || !workspace) return null;
   if (typeof subject !== 'string' || !subject || subject.includes('/') || subject.includes('\\') || subject.includes('..')) return null;
-  return path.resolve(workspace, '.learning', 'subjects', subject);
+  if (subject === '.' || /:|[. ]$/.test(subject)) return null;
+  const resolved = resolveWorkspacePaths(workspace);
+  if (!resolved) return null;
+  return path.join(resolved.subjectsDir, subject);
 }
 
 function toPosix(rel: string): string {
@@ -445,11 +448,13 @@ export function writeReference({ workspace, subject, title, markdown, expectedVe
   const dir = path.join(subjectDir, 'reference');
   // 边界给的是科目目录：reference/ 自己挂成符号链接指向别处时，下面每一次读写都要被挡下
   const realSubject = realPathOf(subjectDir);
-  const fingerprint = fingerprintOf([`${subject}`, cleanTitle, createHash('sha256').update(markdown).digest('hex')]);
+  const workspaceKey = workspaceKeyOf(subjectDir);
+  const ledgerKey = JSON.stringify([workspaceKey, opId]);
+  const fingerprint = fingerprintOf([workspaceKey, `${subject}`, cleanTitle, createHash('sha256').update(markdown).digest('hex')]);
 
   // 幂等回放放在版本校验**之前**：第一次写成功之后版本号已经变了，重试带回来的
   // expectedVersion 必然是旧的，先校版本就会把一次正常的重试误判成冲突。
-  const lookup = LEDGER.lookup(opId, fingerprint);
+  const lookup = LEDGER.lookup(ledgerKey, fingerprint);
   if (lookup.kind === 'replay') return lookup.response;
   if (lookup.kind === 'conflict') {
     const current = listReferenceDir(dir, realSubject);
@@ -520,6 +525,6 @@ export function writeReference({ workspace, subject, title, markdown, expectedVe
     return refusal(500, 'write-verification-failed', `写完之后读不到刚落的文件：${rel}`);
   }
   const response: WriteResult = { ok: true, entry, reference: next.entries, version: next.version };
-  LEDGER.remember(opId, fingerprint, response);
+  LEDGER.remember(ledgerKey, fingerprint, response);
   return response;
 }

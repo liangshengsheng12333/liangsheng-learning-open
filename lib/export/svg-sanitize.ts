@@ -105,8 +105,42 @@ function decoded(value: string) {
   });
 }
 
+function decodeCssEscapes(css: string, strict: boolean): string {
+  return css.replace(/\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|\r\n|[\r\n\f]|([\s\S]))/g,
+    (_, hex?: string, literal?: string) => {
+      if (hex !== undefined) {
+        const point = parseInt(hex, 16);
+        if (point === 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) {
+          if (strict) throw new Error('不支持含非法 CSS 转义的 SVG 样式');
+          return '\ufffd';
+        }
+        return String.fromCodePoint(point);
+      }
+      return literal ?? '';
+    });
+}
+
+function cssCheckForms(value: string, strict: boolean): string[] {
+  const raw = decoded(value);
+  const rawDecoded = decodeCssEscapes(raw, strict);
+  const stripped = raw.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '');
+  const strippedDecoded = decodeCssEscapes(stripped, strict);
+  return [
+    raw.replace(/\s/g, ''),
+    rawDecoded.replace(/\s/g, ''),
+    stripped.replace(/\s/g, ''),
+    strippedDecoded.replace(/\s/g, ''),
+  ];
+}
+
+function unsafeCss(text: string): boolean {
+  return /javascript:|@import|(?:expression|image-set|src|image)\(|url\((?!["']?#)/i.test(text);
+}
+
 function staticStyle(value: string) {
-  if (/javascript:|@import|expression\(|url\((?!["']?#)/i.test(decoded(value).replace(/\s/g, ''))) {
+  const raw = decoded(value);
+  // 字符串里的 /* 不是 CSS 注释；与 lib/client.js 同口径，直接拒绝样式中的 /* 并双查原串与解码/剥离形态。
+  if (raw.includes('/*') || decodeCssEscapes(raw, true).includes('/*') || cssCheckForms(value, true).some(unsafeCss)) {
     throw new Error('不支持含外部或脚本引用的 SVG 样式');
   }
   return value.replace(/((?:^|[;{])\s*opacity\s*:\s*)0?\.420*(?=\s*(?:!important\s*)?(?:[;}]|$))/gi,
@@ -119,7 +153,8 @@ function cleanAttributes(attrs: Attributes, fixes: Set<string>): boolean {
     const value = decoded(raw).trim();
     if (attr.startsWith('on') || ['srcdoc', 'action', 'formaction', 'srcset', 'autofocus', 'tabindex'].includes(attr)
       || /javascript:/i.test(value.replace(/\s/g, ''))
-      || (['href', 'src'].includes(attr) && !/^#|^data:image\/(?:png|gif|jpeg|webp);base64,/i.test(value))) {
+      || (['href', 'src'].includes(attr) && !/^#|^data:image\/(?:png|gif|jpeg|webp);base64,/i.test(value))
+      || (attr !== 'style' && cssCheckForms(raw, false).some(unsafeCss))) {
       attrs.delete(key);
       fixes.add('unsafe');
     } else if (attr === 'data-step' && /^(?:k-k|(\d+)\s*-\s*\1)$/.test(value)) {
@@ -145,7 +180,7 @@ export function sanitizeSvg(source: string) {
   const xml = source.trim().replace(/^<\?xml\s+[^?]*\?>\s*/, '');
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/u.test(xml)) throw new Error('SVG 含非法 XML 字符');
   const out: string[] = [];
-  const stack: { name: string; skip: boolean; prefixes: Set<string> }[] = [];
+  const stack: { name: string; skip: boolean; prefixes: Set<string>; styleChunks?: string[] }[] = [];
   let size: ReturnType<typeof dimensions> | undefined;
   let pos = 0;
   function invalid(): never { throw new Error('SVG 不是完整的 XML，位置 ' + pos); }
@@ -175,8 +210,19 @@ export function sanitizeSvg(source: string) {
     }
     if (xml.startsWith('</', pos)) {
       const [, name] = take(/<\/([:\w.-]+)\s*>/y);
-      if (stack.pop()?.name !== name) invalid();
-      if (!parent?.skip) out.push('</' + name + '>');
+      const frame = stack.pop();
+      if (frame?.name !== name) invalid();
+      if (!frame.skip) {
+        if (frame.styleChunks) {
+          const rawStyle = frame.styleChunks.join('');
+          if (rawStyle) {
+            const style = staticStyle(rawStyle);
+            if (rawStyle !== style) fixes.add('opacity');
+            out.push(escape(style, true));
+          }
+        }
+        out.push('</' + name + '>');
+      }
       continue;
     }
     if (xml[pos] !== '<' || xml.startsWith('<![CDATA[', pos)) {
@@ -186,13 +232,11 @@ export function sanitizeSvg(source: string) {
       if (!parent || parent.skip) continue;
       if (!cdata && text.includes(']]>')) invalid();
       if (cdata) text = text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-      const isStyle = local(parent.name) === 'style';
-      if (isStyle) {
-        const style = staticStyle(text);
-        if (text !== style) fixes.add('opacity');
-        text = style;
+      if (parent.styleChunks) {
+        parent.styleChunks.push(text);
+      } else {
+        out.push(escape(text, false));
       }
-      out.push(escape(text, isStyle));
       continue;
     }
 
@@ -243,7 +287,9 @@ export function sanitizeSvg(source: string) {
       for (const [key, value] of attrs) out.push(' ' + key + '="' + value + '"');
       out.push(selfClosing ? '/>' : '>');
     }
-    if (!selfClosing) stack.push({ name, skip, prefixes });
+    if (!selfClosing) {
+      stack.push({ name, skip, prefixes, styleChunks: !skip && tag === 'style' ? [] : undefined });
+    }
   }
   const svg = out.join('') + '\n';
   if (!size || stack.length || /<script\b/i.test(svg)) invalid();

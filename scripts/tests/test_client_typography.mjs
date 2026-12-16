@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 
 import { extractCss, parseTokenBlock } from './fixtures/client-css.mjs';
+import { clientInternals, drainEffects, findByProp, setHookState, resetHookState } from './fixtures/client_harness.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -85,16 +86,13 @@ const PROSE_SELECTORS = [
   '.smb-practice__head',
   '.smb-practice__body',
   '.smb-table',
-  '.smb-anchoritem__text',     // 右栏：锚点原文
   '.smb-agroup__text',         // 右栏：组标题
   '.smb-opt',                  // 右栏：选项
   '.smb-why',                  // 右栏：解析
   '.smb-ta',
-  '.smb-input',
+  '.smb-block__hint',          // 离线阅读、资料与提问指引
   '.smb-empty',
   '.smb-askchip',
-  // `.smb-askbody p` 随面板那条规则一起退役（#105）：正文交给宿主 conversation.content，
-  // 排版归宿主的 --dsh-* 那一套——面板外壳再管正文字号就会两套体系打架。
   '.smb-crumb',                // 顶部面包屑
   '.smb-rtab',                 // 右栏 tab
   '.smb-hit__text',            // 搜索命中正文
@@ -121,15 +119,26 @@ test('行高是无单位数（px 行高会把配对断在继承上）', () => {
     `行高要写成无单位数（乘在字号上），别写 px：\n  ${bad.join('\n  ')}`);
 });
 
-test('字号字面值只出现在元信息档：正文那一档必须引 token', () => {
+test('字号字面值只出现在元信息档：正文那一档必须引 token，且引用的 --smb-fs-*/--smb-lh-* 均已定义', () => {
   const bad = [];
+  const undefinedTokens = [];
   for (const rule of RULES) {
     const value = decl(rule, 'font-size');
-    if (!value || value.startsWith('var(--smb-fs-') || /(em|%)$/.test(value)) continue;
-    const px = /^([\d.]+)px$/.exec(value);
-    if (!px) { bad.push(`${rule.selector} → ${value}（只认 px 或阶梯 token）`); continue; }
-    if (Number(px[1]) > META_CEILING) bad.push(`${rule.selector} → ${value}（超过元信息档 ${META_CEILING}px 就得引阶梯）`);
+    if (value) {
+      const fsRef = /^var\((--smb-fs-[\w-]+)\)$/.exec(value);
+      if (fsRef) {
+        if (!TOKENS.has(fsRef[1])) undefinedTokens.push(`${rule.selector} → ${fsRef[1]}`);
+      } else if (!/(em|%)$/.test(value)) {
+        const px = /^([\d.]+)px$/.exec(value);
+        if (!px) bad.push(`${rule.selector} → ${value}（只认 px 或阶梯 token）`);
+        else if (Number(px[1]) > META_CEILING) bad.push(`${rule.selector} → ${value}（超过元信息档 ${META_CEILING}px 就得引阶梯）`);
+      }
+    }
+    const lh = decl(rule, 'line-height');
+    const lhRef = lh && /^var\((--smb-lh-[\w-]+)\)$/.exec(lh);
+    if (lhRef && !TOKENS.has(lhRef[1])) undefinedTokens.push(`${rule.selector} → ${lhRef[1]}`);
   }
+  assert.deepEqual(undefinedTokens, [], `CSS 引用了未定义的字号/行高 token：\n  ${undefinedTokens.join('\n  ')}`);
   assert.deepEqual(bad, [],
     `这些字号是字面值、又在正文档以上——同一屏里会冒出第二种正文字号：\n  ${bad.join('\n  ')}`);
 });
@@ -197,4 +206,158 @@ test('面包屑的宽度上限按全角字算（em），不按 ch', () => {
   const ellipsis = RULES.find((rule) => rule.selector === '.smb-crumb'
     && decl(rule, 'text-overflow') === 'ellipsis' && decl(rule, 'white-space') === 'nowrap');
   assert.ok(ellipsis, '面包屑的省略要靠 text-overflow: ellipsis + white-space: nowrap，这两条别丢');
+});
+
+const reader = clientInternals();
+
+test('#18 打印留白与死 CSS 回归：@media print 重置容器高度、无死类、参考资料图号不自增且支持常见文本扩展名', () => {
+  // 1) @media print 必须把 html / body / #studymate-export 重置为 height: auto 与 overflow: visible
+  const printRules = RULES.filter((rule) => rule.media === '@media print');
+  const resetsHeight = printRules.some((rule) =>
+    rule.selector.includes('html')
+    && rule.selector.includes('body')
+    && rule.selector.includes('#studymate-export')
+    && /auto\s*!important/.test(decl(rule, 'height') || '')
+    && /visible\s*!important/.test(decl(rule, 'overflow') || ''));
+  assert.ok(resetsHeight, '@media print 必须重置 html / body / #studymate-export 的 height:auto 与 overflow:visible 防截断');
+
+  // 2) #20b 已核实死 CSS 不再残留
+  for (const deadSelector of ['.smb-anchor', '.smb-qhead', '.smb-anchoritem', '.smb-notes', '.smb-wrap--doc', '.smb-addform', '.smb-input']) {
+    const hit = RULES.find((rule) => rule.selector.split(',').some((s) => s.trim().startsWith(deadSelector)));
+    assert.equal(hit, undefined, `死 CSS 选择器 ${deadSelector} 应当已清理`);
+  }
+
+  // 3) #18 parseReferenceMarkdown 图号使用局部计数，重复解析不漂移
+  const { parseReferenceMarkdown, TEXT_EXT, WorksheetPrint, QuizMarker } = reader;
+  const sampleMd = [
+    '::: svg',
+    'caption: 图 A',
+    '<svg><rect width="10" height="10"/></svg>',
+    ':::',
+    '',
+    '<details><summary>展开</summary>',
+    '::: svg',
+    'caption: 图 B',
+    '<svg><circle r="5"/></svg>',
+    ':::',
+    '</details>',
+  ].join('\n');
+  const run1 = parseReferenceMarkdown(sampleMd);
+  const run2 = parseReferenceMarkdown(sampleMd);
+  assert.equal(run1[0].figureNo, 1);
+  assert.equal(run1[1].blocks[0].figureNo, 2);
+  assert.equal(run2[0].figureNo, 1, '重复解析时 figureNo 不得全局自增漂移');
+  assert.equal(run2[1].blocks[0].figureNo, 2);
+
+  // 4) #18 TEXT_EXT 补全 json/yaml/yml/csv
+  for (const ext of ['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.csv', '.svg']) {
+    assert.ok(TEXT_EXT.includes(ext), `TEXT_EXT 应包含 ${ext}`);
+  }
+
+  // 5) #18 留白模式下 WorksheetPrint 给出可定位 id，QuizMarker title 与模式一致
+  const ws = WorksheetPrint({
+    groups: [{ index: 0, anchor: { text: '分组一', resolution: 'resolved' }, questions: [{ kind: '开放题', q: '问？', answer: '答' }] }],
+  });
+  assert.equal(findByProp(ws, 'id', 'smb-ws-group-0').length, 1, 'WorksheetPrint 每组应带 id="smb-ws-group-<index>"');
+  const looseMarker = QuizMarker({ anchor: { text: '分组一', resolution: 'resolved' }, index: 0, count: 1, onOpen: () => {}, printLoose: true });
+  assert.match(String(looseMarker.props.title), /留白练习/, '留白模式下 .smb-qmark 提示应指向文末留白练习');
+
+});
+
+test('SVG 灯箱打开时聚焦关闭按钮，Escape 请求关闭，卸载时还原触发元素焦点', () => {
+  const { ReferenceList } = reader;
+  const darkSvgRule = RULES.find((rule) => !rule.media && rule.selector.includes('body[data-ds-dark-theme] .smb-reader__svg img'));
+  assert.ok(darkSvgRule && /brightness/.test(decl(darkSvgRule, 'filter') || ''), '暗色模式下 .smb-reader__svg img 应有压暗滤镜');
+  resetHookState();
+  const svgReading = {
+    entry: { path: '复盘导图/map.svg', name: 'map.svg', title: '复盘导图', ext: '.svg' },
+    loading: false,
+    error: false,
+    text: '<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="1180"><rect width="10" height="10"/></svg>',
+  };
+  setHookState([svgReading, true]);
+  const refTree = ReferenceList({ subject: { slug: 'demo', reference: [svgReading.entry] }, empty: '' });
+  assert.equal(findByProp(refTree, 'role', 'dialog').length, 1, 'SVG 放大态应渲染独立灯箱对话框');
+  const preview = findByProp(refTree, 'title', '点击放大查看');
+  assert.equal(preview.length, 1, '预览图应支持点击放大查看');
+  assert.equal(preview[0].props.tabIndex, 0);
+  assert.equal(preview[0].props.role, 'button');
+  const close = findByProp(refTree, 'data-proto', 'svg-close')[0];
+  const events = [];
+  const keys = new Map();
+  const ownerDocument = {
+    addEventListener(type, fn) { keys.set(type, fn); },
+    removeEventListener(type, fn) { if (keys.get(type) === fn) keys.delete(type); },
+  };
+  try {
+    preview[0].props.onClick({ currentTarget: { focus: () => events.push('trigger') } });
+    close.props.ref.current = { ownerDocument, focus: () => events.push('close') };
+    const cleanups = drainEffects();
+    assert.deepEqual(events, ['close']);
+    keys.get('keydown')({ key: 'Enter', preventDefault: () => assert.fail() });
+    keys.get('keydown')({ key: 'Tab', preventDefault: () => events.push('tab') });
+    assert.deepEqual(events, ['close', 'tab', 'close']);
+    keys.get('keydown')({ key: 'Escape', preventDefault: () => events.push('escape') });
+    for (const cleanup of cleanups) cleanup();
+    assert.deepEqual(events, ['close', 'tab', 'close', 'escape', 'trigger']);
+    assert.equal(keys.size, 0);
+  } finally { resetHookState(); }
+});
+
+test('#18 ReferenceList 竞态守卫：快速切换参考资料时早发晚归的旧请求不覆盖当前预览', async () => {
+  const prevFetch = globalThis.fetch;
+  const prevHook = globalThis.__studymate_client_internals;
+  const loaded = [];
+  const winStub = { __ModuleLoader__: { load: (entry) => loaded.push(entry) } };
+  const setReadingCalls = [];
+  let stateCall = 0;
+  const refStore = [];
+  let refCall = 0;
+  const reactStub = {
+    Fragment: Symbol('react.fragment'),
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useState: (initial) => {
+      const idx = stateCall++;
+      const val = typeof initial === 'function' ? initial() : initial;
+      return [val, idx === 0 ? (next) => setReadingCalls.push(next) : () => {}];
+    },
+    useEffect: () => {},
+    useMemo: (compute) => compute(),
+    useCallback: (fn) => fn,
+    useRef: (initial) => {
+      const idx = refCall++;
+      if (!refStore[idx]) refStore[idx] = { current: initial === undefined ? null : initial };
+      return refStore[idx];
+    },
+  };
+
+  const pending = [];
+  globalThis.fetch = (url) => new Promise((resolve) => pending.push({ url, resolve }));
+  let internals = null;
+  globalThis.__studymate_client_internals = (v) => { internals = v; };
+  try {
+    new Function('window', 'document', 'navigator', fs.readFileSync(path.join(ROOT, 'lib', 'client.js'), 'utf8'))(winStub, undefined, undefined);
+    loaded[0].factory((name) => { if (name === 'react') return reactStub; throw new Error(name); });
+    const entryA = { path: 'a.md', name: 'a.md', title: '资料 A', ext: '.md' };
+    const entryB = { path: 'b.md', name: 'b.md', title: '资料 B', ext: '.md' };
+    const tree = internals.ReferenceList({ subject: { slug: 'demo', reference: [entryA, entryB] }, empty: '' });
+    const buttons = findByProp(tree, 'className', 'smb-refitem__open');
+    assert.equal(buttons.length, 2);
+
+    // 先点 A 再立刻点 B，B 先返回、A 后返回
+    const pA = buttons[0].props.onClick();
+    const pB = buttons[1].props.onClick();
+    assert.equal(pending.length, 2);
+    pending[1].resolve({ ok: true, status: 200, json: async () => ({ text: '正文 B' }) });
+    await pB;
+    pending[0].resolve({ ok: true, status: 200, json: async () => ({ text: '旧正文 A' }) });
+    await pA;
+
+    const loadedStates = setReadingCalls.filter((x) => x && x.loading === false);
+    assert.equal(loadedStates.length, 1, '过期的慢请求 A 不得再写入预览状态');
+    assert.equal(loadedStates[0].text, '正文 B');
+  } finally {
+    if (prevFetch === undefined) delete globalThis.fetch; else globalThis.fetch = prevFetch;
+    if (prevHook === undefined) delete globalThis.__studymate_client_internals; else globalThis.__studymate_client_internals = prevHook;
+  }
 });

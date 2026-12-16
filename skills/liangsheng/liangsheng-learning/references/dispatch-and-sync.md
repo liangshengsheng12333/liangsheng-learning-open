@@ -16,10 +16,10 @@ lesson_number: "<NNNN>"
 node_id: "<node_id>"
 node_title: "<节点标题>"
 kind: "<概念 | 实操 | 实验>"
-part: "<full | p1 | p2>"
+part: "full"
 total_parts: ["full"]
 handoff_batch: "batch-1"
-prerequisites: []
+required_prerequisites: []
 visual_metaphors: []
 persona: "<personas键名或昵称 | 默认私教>"
 persona_file: ".learning/personas/<讲师名>.md"
@@ -43,6 +43,27 @@ resume_checkpoint: ""
 - <来自 curriculum.yaml 的 objective 与本切片核心目标；按需列出沿用的有效画面约定>
 ```
 
+上面的单片示例使用 `full`。多切片时，替换上述三个字段，首片示例如下。
+
+```yaml
+part: "p1"
+total_parts: ["p1", "p2"]
+handoff_batch: "batch-1"
+```
+
+末片仅将 `part` 改为 `"p2"`，文件名与 `dispatch_id` 也要对应本片。派单、断点和终稿必须使用同一 `handoff_batch` 与相同顺序的 `total_parts`。示例批次号应替换为本轮唯一值。
+
+实验课的派单通过 `required_prerequisites` 列全前置，交接时 `verified_prerequisites` 必须是结构化对象列表，禁止只填 ID。每项写明 `id`、授课日期 `lesson_date`、复验日期 `verified_at` 与独立作答或运行证据 `evidence`。只有真实通过才写 `passed: true`，同日验证须跨日复验。
+例如，以下一项对应一条已通过的前置。
+
+```yaml
+verified_prerequisites:
+  - id: "cpp.pointers"
+    lesson_date: "2026-04-10"
+    verified_at: "2026-04-16"
+    passed: true
+    evidence: "独立复现实验并通过全部指针步长断言"
+```
 落盘并刷新导出后，在对话中给出可直接复制到新窗的启动口令：
 
 ```text
@@ -63,7 +84,7 @@ resume_checkpoint: ""
 1. **变基拉取**：执行 `git -C "<LEARN_WORKSPACE>" pull --rebase --autostash origin main`。若发生变基冲突，立即停手报告冲突文件，并明确提醒用户：**本地未提交改动可能已暂存在 `git stash` 中，可通过 `git -C "<LEARN_WORKSPACE>" stash list` 查看与恢复**，绝不强行重置。
 2. **空白库守卫 + 刷新离线网页**：检查 `<LEARN_WORKSPACE>/.learning/subjects/` 是否存在至少一个含有效 `curriculum.yaml`（非空 `nodes`）的科目。0 有效科目时跳过导出并说明；有有效科目时按统一 CLI 优先级运行 `export --workspace "<LEARN_WORKSPACE>"`（缺 React 时按 `local-env.yaml` 设置 `STUDYMATE_REACT_DIR` 后重试）。
 3. **扫描 `handoffs/` 根目录（排除 `archive/`）**：
-   - 汇总未归档的 `*-handoff.md`（通关待核验入账）与 `*-checkpoint.md`（待续学断点），询问是否处理；
+   - 汇总未归档的 `*-handoff.md`（区分可立即合批归档的末片/`full` 终稿，与留根暂存待下一切片的非终切片 `p1` 等）与 `*-checkpoint.md`（待续学断点），询问是否处理；
    - 汇总已签发但尚未产生同切片交接/断点的 `dispatch-*.md`，附可直接复制的新窗 `/liangsheng-tutor` 启动口令。
 4. **只读检测引擎仓库更新（断网跳过 + 防本地超前误报）**：
    - 获取 `<LOCAL_SHA>`：`git -C "{{ENGINE_ROOT}}" rev-parse HEAD`；
@@ -98,10 +119,14 @@ node "{{ENGINE_ROOT}}/bin/studymate.mjs" summary-map "<输入.json>" "<subject_p
 node "{{ENGINE_ROOT}}/bin/studymate.mjs" sanitize-svg "<输入.svg>" "<subject_path>/reference/思维模型/<node_id>-<模型名>.svg" --json
 
 # 4. 交接只读核验（退出 0=ready，退出 1=blocked/needs_delayed_recheck；不移动任何文件）
-node "{{ENGINE_ROOT}}/bin/studymate.mjs" handoff-check --workspace "<LEARN_WORKSPACE>" --file "<handoff.md>" --json
+#    多切片场景下 --file 指向末片（如 p2），自动汇总同 handoff_batch 留根的前序切片与 *-checkpoint.md
+node "{{ENGINE_ROOT}}/bin/studymate.mjs" handoff-check --workspace "<LEARN_WORKSPACE>" --file "<末片或full交接稿.md>" --json
 
-# 5. 交接原子归档（仅在核验与账本写入全完成后调用；ok=false 时绝不归档）
-node "{{ENGINE_ROOT}}/bin/studymate.mjs" handoff-apply --workspace "<LEARN_WORKSPACE>" --file "<handoff.md>" --json
+# 5. 交接原子归档（仅在同批次切片齐备、核验与账本写入全完成后以末片调用；ok=false 时绝不归档）
+node "{{ENGINE_ROOT}}/bin/studymate.mjs" handoff-apply --workspace "<LEARN_WORKSPACE>" --file "<末片或full交接稿.md>" --json
 ```
 
-`handoff-check` / `handoff-apply` 返回 JSON 字段：`{ ok, status, subject, node_id, errors, warnings, checkpoints, downgrades, archived, progressUpdated }`。其中 `downgrades` 非空表示实验前置核验失败，需将列出的节点由 `已学完` 回退为 `学习中`。
+- **多切片合批归档契约**：`part` 不是 `total_parts` 最后一项的非终切片（如 `p1`）完成检查后**必须留在 `handoffs/` 根目录暂存（绝不提前移入 `archive/`）**，总控先签发下一切片（如 `p2`）；待同 `handoff_batch` 全部切片齐备后，以末片执行 `handoff-check`，按下方分支决定能否用 `handoff-apply` 一次性将全部切片终稿、匹配派单卡与结转断点原子移入 `handoffs/archive/`。
+- 仅请求检查交接时，只报告核验结果，不改账本也不移动文件。以下分支适用于归档请求。
+- **失败分支**：前置未通过或需跨日复验（`blocked` / `needs_delayed_recheck`）时不归档。按 `errors` 说明缺口，按 `downgrades` 将列出的已学完前置降级为 `学习中`，安排补练或跨日复验，停止本次入账，不执行 `handoff-apply`。
+- **通过分支**：仅 `handoff-check` 返回 `ok: true` 且用户要求入账时，核对终稿和 `checkpoints[]` 结转的 `mistakes`、`evidence` 与正文 `summary`，完成账本更新和导出，再执行 `handoff-apply`。核对返回的 `archived` 与 `progressUpdated`；仅检查交接时不写盘。

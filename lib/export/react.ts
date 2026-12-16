@@ -1,8 +1,7 @@
 /* ─────────────────────────────────────────────────────────────────────────
    StudyMate · 导出域 —— React 从哪来（导出页的冻结模块表要真 React）
 
-   为什么导出要自带 React：阅读端（`lib/client.js`）是**浏览器里的 React 组件**，在 DSH 里
-   由宿主的冻结模块表喂给它 `react` 一个键。导出的离线页面没有宿主，也没有网（`file://`），
+   阅读端是浏览器里的 React 组件，离线页面需要本地资源，
    所以那一份 React 必须跟着产物走。**这不是给 client.js 打包**：它一个字节都不改（原样拷进
    导出目录），这里解析的只是它运行时依赖的那几个第三方 CJS 构建。
 
@@ -11,8 +10,7 @@
      2. 本包自己的 `node_modules` —— `npm i -D react react-dom` 之后就走这一条；
      3. `NODE_PATH` 里的目录；
      4. `npm root -g` —— 本仓库既有的口径（`scripts/tests/fixtures/reading_position_fixture.mjs`
-        也按全局 npm 解析 React，浏览器套件一直这么跑）；
-     5. `$DSH_HOME/profiles/<profile>/node_modules` —— 宿主 profile 里如果装了一份，就近用。
+        也按全局 npm 解析 React）。
 
    取的都是 **production** 构建：交给页面的东西少一层 dev 专用分支（dev 分支会额外碰
    `console`、`performance` 之类，离线页面不需要）。版本号进产物清单（`export.json`），
@@ -24,8 +22,6 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-
-import { dshHome } from '../data/workspace.ts';
 
 /** 四个要搬进导出目录的第三方构建（相对各自包的根）。 */
 const FILES = {
@@ -126,27 +122,6 @@ function globalNpmRoot(env: NodeJS.ProcessEnv): string | null {
   return value || null;
 }
 
-/** `$DSH_HOME/profiles/<profile>/node_modules`：宿主 profile 里装过就用现成的。 */
-function profileRoots(env: NodeJS.ProcessEnv): { root: string; source: string }[] {
-  const home = env.DSH_HOME || dshHome();
-  const profiles = path.join(home, 'profiles');
-  let names: string[];
-  try {
-    names = fs.readdirSync(profiles, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory()
-        // 真实布局里 `profiles/` 下还有一个 `node_modules/`（pnpm 的共享区）——它不是 profile
-        && entry.name !== 'node_modules' && !entry.name.startsWith('.'))
-      .map((entry) => entry.name)
-      .sort();
-  } catch {
-    return [];
-  }
-  return names.map((name) => ({
-    root: path.join(profiles, name, 'node_modules'),
-    source: `$DSH_HOME/profiles/${name}/node_modules`,
-  }));
-}
-
 /** 候选根的清单（顺序就是解析顺序）。导出与排障都可以先看它。 */
 export function reactCandidates(options: ResolveReactOptions = {}): { root: string; source: string }[] {
   const env = options.env ?? process.env;
@@ -169,7 +144,6 @@ export function reactCandidates(options: ResolveReactOptions = {}): { root: stri
       if (appData) add(path.join(appData, 'npm', 'node_modules'), '%APPDATA%\\npm\\node_modules');
     }
   }
-  for (const profile of profileRoots(env)) add(profile.root, profile.source);
   return candidates;
 }
 

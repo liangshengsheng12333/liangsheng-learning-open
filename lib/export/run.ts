@@ -1,14 +1,11 @@
 /* ─────────────────────────────────────────────────────────────────────────
    StudyMate · 导出域 —— 落盘（计划 → 文件），带进度、取消与产物登记
 
-   调用方有两条，落盘口是同一个：
-     · DSH 侧：`studymate_export` 起一个任务，任务服务把 `job.progress` / `job.artifact` /
-       `job.signal` 接进来（#73 的任务模型：可查状态、可取消）；
-     · 无头侧：CLI 直接调，进度打到 stderr，Ctrl-C 把 abort 信号打进来。
+   CLI 直接调用，进度输出到 stderr，Ctrl-C 触发取消信号。
 
    **取消说清保留了什么**（目标态规格 §3.2）：每个产物落盘之前先登记成「进行中」、落成之后
    立刻改成「已完成」。取消时抛 `ExportCancelledError`，消息里报「已完成 N 个、保留在 <out>」，
-   任务服务的取消回执据此把「已完成的产物一律保留」讲清楚。半成品不删。
+   调用方可据此找到已完成的产物。半成品不删。
    单科导出在写入清单前清理旧清单中不再使用、未经改动的科目素材。入口 `index.html` 排在最后写，
    所以半成品目录一眼就能认出来（没有入口）。
 
@@ -18,9 +15,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
-import { isWithin } from '../util/paths.ts';
+import { hasValidPathParts, isWithin, isDirectPath, isWithinReal, realPathOf } from '../util/paths.ts';
 import { MANIFEST_FILE, OUT_DIR_NAME } from './page.ts';
 import { MANIFEST_FORMAT, planExport } from './plan.ts';
 import type { ExportManifest, ExportPlan, ManifestSubject } from './plan.ts';
@@ -76,29 +73,72 @@ export class ExportCancelledError extends Error {
   }
 }
 
-/** `out` 的判据（见文件头）。返回规范化后的绝对路径。 */
+/** `out` 的判据（见文件头）。先解输出目录最近已存在祖先再与真实工作区/`.learning/` 比对，兼容系统软链祖先（如 macOS `/var -> /private/var`）。 */
 export function resolveOutDir(workspace: string, out?: string): string {
-  const resolved = path.resolve(out ?? path.join(workspace, OUT_DIR_NAME));
-  const learning = path.join(workspace, '.learning');
-  if (isWithin(learning, resolved)) {
+  const resolvedWorkspace = path.resolve(workspace);
+  const resolved = path.resolve(out ?? path.join(resolvedWorkspace, OUT_DIR_NAME));
+  const learning = path.join(resolvedWorkspace, '.learning');
+  if (!hasValidPathParts(resolved)) {
+    throw new Error('[EXPORT_OUT] 导出落点含非法路径字符：' + resolved);
+  }
+  const outStat = fs.lstatSync(resolved, { throwIfNoEntry: false });
+  if (outStat?.isSymbolicLink()) {
+    throw new Error('[EXPORT_OUT] 导出落点含链接或无法确认真实路径：' + resolved);
+  }
+  const realOut = realPathOf(resolved);
+  const realLearning = realPathOf(learning);
+  const realWorkspace = realPathOf(resolvedWorkspace);
+  if (!realOut || !realWorkspace || !realLearning) {
+    throw new Error('[EXPORT_OUT] 导出落点含链接或无法确认真实路径：' + resolved);
+  }
+  if (isWithin(resolvedWorkspace, resolved)) {
+    const rel = path.relative(resolvedWorkspace, resolved);
+    const anchored = rel === '' ? realWorkspace : path.join(realWorkspace, rel);
+    if (!isDirectPath(realWorkspace, anchored)) {
+      throw new Error('[EXPORT_OUT] 导出落点含链接或无法确认真实路径：' + resolved);
+    }
+  }
+  const realLearningNominal = path.join(realWorkspace, '.learning');
+  if (isWithin(learning, resolved) || isWithin(realLearning, realOut) || isWithin(realLearningNominal, realOut)) {
     throw new Error(`[EXPORT_OUT] 导出落点不能放进 .learning/ 里（那是学习数据）：${resolved}。`
-      + `默认落点是 ${path.join(workspace, OUT_DIR_NAME)}，要换地方用 --out 指到工作区之外或工作区根之下。`);
+      + `默认落点是 ${path.join(resolvedWorkspace, OUT_DIR_NAME)}，要换地方用 --out 指到工作区之外或工作区根之下。`);
   }
-  if (resolved === path.resolve(workspace)) {
+  if (path.relative(realWorkspace, realOut) === '') {
     throw new Error('[EXPORT_OUT] 导出落点不能就是工作区根：产物与学习数据会搅在一起'
-      + `（规格 §5.1 已经退役「工作区根 index.html」那种摆法）。默认落点是 ${path.join(workspace, OUT_DIR_NAME)}。`);
+      + `（规格 §5.1 已经退役「工作区根 index.html」那种摆法）。默认落点是 ${path.join(resolvedWorkspace, OUT_DIR_NAME)}。`);
   }
-  return resolved;
+  return realOut;
 }
 
 /** 默认落盘口：只许写在 `out` 之下。路径判据是**这里**做的——它比工具的域声明更靠得住。 */
 export function writeUnder(out: string, relPath: string, data: string | Buffer): string {
   const full = path.resolve(out, relPath);
-  if (!isWithin(out, full) || full === out) {
+  if (!isWithin(out, full) || path.relative(out, full) === '') {
     throw new Error(`[EXPORT_ESCAPE] 产物路径跑到导出目录外面了：${relPath}（导出目录 ${out}）`);
   }
-  fs.mkdirSync(path.dirname(full), { recursive: true });
-  fs.writeFileSync(full, data);
+  const check = () => {
+    if (!isDirectPath(full) || !isWithinReal(realPathOf(out), full)) {
+      throw new Error('[EXPORT_ESCAPE] 导出路径含链接或越界：' + full);
+    }
+  };
+  check();
+  const dir = path.dirname(full);
+  fs.mkdirSync(dir, { recursive: true });
+  check();
+  const temp = path.join(dir, '.export-' + randomUUID() + '.tmp');
+  const fd = fs.openSync(temp, 'wx');
+  try {
+    try {
+      fs.writeFileSync(fd, data);
+    } finally {
+      fs.closeSync(fd);
+    }
+    check();
+    fs.renameSync(temp, full);
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
+    throw error;
+  }
   return full;
 }
 
@@ -106,7 +146,12 @@ export function writeUnder(out: string, relPath: string, data: string | Buffer):
 function pruneStaleAssets(out: string, workspace: string, plan: ExportPlan): void {
   const manifest = path.join(out, MANIFEST_FILE);
   if (!fs.lstatSync(manifest, { throwIfNoEntry: false })?.isFile()) return;
-  const previous = JSON.parse(fs.readFileSync(manifest, 'utf8')) as ExportManifest;
+  let previous: ExportManifest;
+  try {
+    previous = JSON.parse(fs.readFileSync(manifest, 'utf8')) as ExportManifest;
+  } catch {
+    return;
+  }
   if (previous?.format !== MANIFEST_FORMAT || !Array.isArray(previous.files) || !Array.isArray(previous.subjects)) return;
   const keep = new Set(plan.products.map(product => product.path.toLowerCase()));
   const slugs = new Set(previous.subjects.map(subject => subject?.slug));
@@ -147,6 +192,7 @@ function progressLine(product: { path: string; role: string }, index: number, to
 export async function runExport(options: RunExportOptions): Promise<ExportOutcome> {
   const now = options.now ?? ((): Date => new Date());
   const workspace = path.resolve(options.workspace);
+  const realWorkspace = realPathOf(workspace) ?? workspace;
   const out = resolveOutDir(workspace, options.out);
   const write = options.writeFile ?? ((relPath: string, data: string | Buffer): void => {
     writeUnder(out, relPath, data);
@@ -173,10 +219,16 @@ export async function runExport(options: RunExportOptions): Promise<ExportOutcom
       throw new ExportCancelledError(files, out, options.signal.reason);
     }
     options.progress?.(progressLine(product, index, total), { done: index, total });
+    // 计划和真正读盘之间会调用进度回调，素材目录可能已被换成联接。
+    if (product.from && product.sourceRoot
+      && (!isWithinReal(product.sourceRoot, product.from) || !isDirectPath(realWorkspace, product.from))) {
+      throw new Error('[EXPORT_ESCAPE] assets 素材路径在导出期间越界：' + product.from);
+    }
     const data = product.text === undefined
       ? fs.readFileSync(product.from as string)
       : product.text;
     if (product.role === 'manifest' && options.subjects?.length && !options.writeFile) {
+      resolveOutDir(workspace, out);
       pruneStaleAssets(out, workspace, plan);
     }
     write(product.path, data);

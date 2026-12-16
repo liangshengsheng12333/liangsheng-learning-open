@@ -1,49 +1,22 @@
 {
   "name": "@yunmiao/studymate",
   "version": "2.0.4",
-  "description": "凉笙学习开源版（StudyMate × Good-Learning 融合增强版）：面向全学科自学与备考的多智能体双窗 Agent Skill 体系，内置 DAG 课程引擎、LearnLM 苏格拉底导师初始模板、四步例题法、双轨错题本、试卷留白打印与高清复盘思维导图。",
+  "description": "凉笙学习开源版（StudyMate × Good-Learning 融合增强版）：面向全学科自学与备考的多智能体双窗 Agent Skill 体系，内置 DAG 课程引擎、LearnLM 启发式导师初始模板、四步例题法、双轨错题本、试卷留白打印与高清复盘思维导图。",
   "type": "module",
   "bin": {
     "studymate": "bin/studymate.mjs"
   },
   "exports": {
-    ".": "./bin/dsh-plugin.mjs",
-    "./learning-preset": "./bin/learning-preset.mjs",
-    "./qa-preset": "./bin/qa-preset.mjs",
     "./client": "./lib/client.js",
     "./package.json": "./package.json"
   },
-  "dsh": {
-    "bundle": {
-      "patch": "./cordis.patch.yml"
-    },
-    "client": {
-      "platform": "web",
-      "immediately": true,
-      "inject": [
-        "@deepseek-ai/dsh-client-ui-layout",
-        "@deepseek-ai/dsh-client-ui-sidebar",
-        "@deepseek-ai/dsh-client-ui-conversation",
-        "@deepseek-ai/dsh-client-ui-input-trigger",
-        "@deepseek-ai/dsh-api-session-controller",
-        "@deepseek-ai/dsh-client-ui-session"
-      ]
-    }
-  },
   "files": [
-    "cordis.patch.yml",
     "lib/**",
     "bin/**/*.mjs",
-    "bin/*.ts",
-    "skills/platforms/openai/.codex-plugin/plugin.json",
-    "skills/platforms/openai/scripts/*.mjs",
-    "skills/platforms/openai/skills/learning-system/references/*.md",
     "skills/platforms/antigravity/**",
     "skills/liangsheng/liangsheng-learning/**",
     "skills/liangsheng/liangsheng-tutor/**",
     "skills/roles/**",
-    "skills/dsh/learning/**",
-    "skills/dsh/qa/**",
     "schemas/*.json",
     "templates/**",
     "docs/**/*.md",
@@ -54,20 +27,14 @@
     "LICENSE"
   ],
   "scripts": {
-    "build:plugin": "node bin/studymate.mjs build-plugin",
     "build:antigravity": "node bin/studymate.mjs build-antigravity",
-    "test": "npm run test:types && npm run test:installer && npm run test:openai && npm run test:antigravity && node scripts/release/checks.mjs && npm run test:static",
+    "test": "npm run test:types && npm run test:antigravity && node scripts/release/checks.mjs && npm run test:static",
     "test:types": "node scripts/release/typecheck.mjs",
-    "test:openai": "node --test scripts/tests/test_openai_plugin.mjs",
     "test:antigravity": "node --test scripts/tests/test_antigravity_plugin.mjs",
-    "test:installer": "node --test scripts/tests/test_installer.mjs scripts/tests/test_bundle.mjs",
     "test:static": "node scripts/release/checks.mjs --static",
     "test:browser": "node scripts/release/checks.mjs --browser",
     "guard:export": "node scripts/release/export_guard.mjs",
-    "test:release": "node --test scripts/release/release.test.mjs",
-    "test:dsh": "node --test scripts/tests/test_dsh_runtime.mjs",
-    "test:dsh-contract": "node --test scripts/tests/test_dsh_contract.mjs",
-    "test:dsh-cli": "node --test scripts/tests/test_dsh_plugin_cli.mjs",
+    "test:release": "node --test scripts/release/release.test.mjs scripts/tests/test_packed_cli.mjs",
     "test:benchmark": "node --test scripts/tests/test_simulation_benchmark.mjs"
   },
   "engines": {
@@ -84,14 +51,10 @@
     "url": "https://github.com/liangshengsheng12333/liangsheng-learning-open/issues"
   },
   "keywords": [
-    "dsh",
-    "deepseek-harness",
     "studymate",
     "learning",
     "education",
-    "antigravity",
-    "codex",
-    "chatgpt"
+    "antigravity"
   ],
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",

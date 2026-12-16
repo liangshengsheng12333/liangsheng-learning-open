@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import {
   ACCUMULATION_SECTION, MEMORY_FILE, MEMORY_SECTIONS, PROFILE_SECTIONS, readMemory, readMemoryFile,
 } from '../../lib/core/memory.ts';
+import { indexYaml } from '../../lib/core/yamlpos.ts';
 import { parseYaml } from '../../lib/util/yaml.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -403,4 +404,30 @@ test('#190 边界：没写键的整行散文也算一条（学生手写的句子
   assert.deepEqual(view.sections[0].entries, [{ key: '', content: '喜欢先动手再补理论。', line: 2 }]);
   assert.equal(view.empty, false);
   assert.equal(view.injectable, ['我是谁:', '  喜欢先动手再补理论。'].join('\n'));
+});
+
+test('UTF-8 BOM 回归：MEMORY.yaml 首行带 BOM 不丢「我是谁」，yamlpos 首键行号准确', () => {
+  const withBom = '\ufeff' + [
+    '我是谁:',
+    '  现有技能: [终端]',
+    '',
+    '教学偏好:',
+    '  有效的讲法: 先结论。',
+    '',
+    '学习习惯:',
+    '  节奏: []',
+    '',
+    '积累: {}',
+    '',
+  ].join('\n');
+  const view = readMemoryFile('shared', withBom);
+  assert.deepEqual(view.missing, []);
+  assert.equal(view.sections[0].heading, '我是谁');
+  assert.equal(view.sections[0].from, 1);
+  assert.ok(view.injectable.startsWith('我是谁:\n'));
+  assert.equal(view.injectable.includes('\ufeff'), false);
+
+  const pos = indexYaml('\ufeffnodes:\n  - id: demo\n');
+  assert.deepEqual(pos.at(['nodes']), { line: 1, column: 1, exact: true });
+  assert.deepEqual(pos.at(['nodes', 0, 'id']), { line: 2, column: 5, exact: true });
 });

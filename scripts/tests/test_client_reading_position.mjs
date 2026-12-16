@@ -213,3 +213,170 @@ test('恢复是否到位：落在目标附近就算到；还差得远且滚得�
   // 这一篇远比存下来的目标长（正文加长了），而位置还卡在半路：继续重试
   assert.equal(readingPositionSettled(1000, 300, 3000), false);
 });
+
+/* ── #6 回归：useReadingPosition 不重复挂 window 监听、不吞 programmatic、忽略侧栏滚动 ── */
+
+function withReadingScroller(check) {
+  const prevObserver = globalThis.ResizeObserver;
+  let resize;
+  globalThis.ResizeObserver = class {
+    constructor(fn) { resize = fn; }
+    observe() {}
+    disconnect() {}
+  };
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+  const store = new Map();
+  store.set('studymate.reading.v1', JSON.stringify({
+    'demo::n1': { sectionId: 'sec-1', offset: 80, scrollTop: 680, progress: 0.5 },
+  }));
+  const windowScrollListeners = [];
+  const scrollerScrollListeners = [];
+  let rectCalls = 0;
+  let writeCalls = 0;
+  const rafQueue = [];
+
+  const localStorageStub = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { writeCalls += 1; store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); },
+  };
+  const loaded = [];
+  const winStub = {
+    __ModuleLoader__: { load: (entry) => loaded.push(entry) },
+    addEventListener: (type, fn, opts) => { if (type === 'scroll') windowScrollListeners.push({ fn, opts }); },
+    removeEventListener: (type, fn) => {
+      const idx = windowScrollListeners.findIndex((x) => x.fn === fn);
+      if (idx >= 0) windowScrollListeners.splice(idx, 1);
+    },
+    localStorage: localStorageStub,
+  };
+
+  const pendingEffects = [];
+  const reactStub = {
+    Fragment: Symbol('react.fragment'),
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useEffect: (fn) => { if (typeof fn === 'function') pendingEffects.push(fn); },
+    useMemo: (compute) => compute(),
+    useCallback: (fn) => fn,
+    useRef: (initial) => ({ current: initial === undefined ? null : initial }),
+  };
+
+  const prevHook = globalThis.__studymate_client_internals;
+  let internals = null;
+  globalThis.__studymate_client_internals = (v) => { internals = v; };
+  globalThis.requestAnimationFrame = (cb) => { rafQueue.push(cb); return rafQueue.length; };
+  globalThis.cancelAnimationFrame = () => {};
+
+  const docStub = { isConnected: true };
+  const makeSection = (index, id, top, bottom) => ({
+    id,
+    dataset: { section: String(index) },
+    getBoundingClientRect: () => { rectCalls += 1; return { top: top - scroller.scrollTop, bottom: bottom - scroller.scrollTop }; },
+  });
+  const sectionEls = [makeSection(0, 'sec-0', 0, 600), makeSection(1, 'sec-1', 600, 1400)];
+  const scroller = {
+    scrollTop: 0,
+    scrollHeight: 2000,
+    clientHeight: 600,
+    firstElementChild: docStub,
+    querySelector: (sel) => (sel === '.smb-doc' ? docStub : null),
+    getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600 }),
+    querySelectorAll: (sel) => (sel === '[data-section]' ? sectionEls : []),
+    addEventListener: (type, fn, opts) => { if (type === 'scroll') scrollerScrollListeners.push({ fn, opts }); },
+    removeEventListener: (type, fn) => {
+      const idx = scrollerScrollListeners.findIndex((x) => x.fn === fn);
+      if (idx >= 0) scrollerScrollListeners.splice(idx, 1);
+    },
+  };
+
+  try {
+    new Function('window', 'document', 'navigator', fs.readFileSync(CLIENT, 'utf8'))(winStub, undefined, undefined);
+    loaded[0].factory((name) => { if (name === 'react') return reactStub; throw new Error(name); });
+    const hook = internals.useReadingPosition('demo::n1', { sections: [{ id: 'sec-0' }, { id: 'sec-1' }] });
+    hook.attach(scroller);
+    const cleanups = [];
+    for (const fn of pendingEffects) {
+      const out = fn();
+      if (typeof out === 'function') cleanups.push(out);
+    }
+
+    assert.equal(windowScrollListeners.length, 0, '不得再往 window 挂重复的 scroll 捕获监听');
+    assert.equal(scrollerScrollListeners.length, 1, '应只在正文滚动区 scroller 上挂唯一一条 scroll 监听');
+
+    // 1) 执行一次恢复帧：applyRestore 置 run.programmatic = true 并设置 scroller.scrollTop = 680
+    assert.ok(rafQueue.length >= 1, '挂载后应排队恢复帧');
+    const restoreFrame = rafQueue.shift();
+    restoreFrame();
+    assert.equal(scroller.scrollTop, 680, '恢复帧应滚到已存目标 680');
+
+    // 模拟浏览器在恢复滚动后派发 scroll 事件（target === scroller）
+    const rectBeforeRestoreScroll = rectCalls;
+    const writesBeforeRestoreScroll = writeCalls;
+    for (const { fn } of scrollerScrollListeners) fn({ target: scroller });
+    // 清掉恢复重试以外的待刷帧：恢复期 scroll 不应触发 capture()
+    assert.equal(rectCalls, rectBeforeRestoreScroll, '程序恢复引发的 scroll 不应被误判为用户滚动而重新量几何');
+    assert.equal(writeCalls, writesBeforeRestoreScroll, '程序恢复引发的 scroll 不得覆盖 localStorage 存档');
+
+    // 2) 模拟侧栏/代码块滚动事件（target !== scroller）：必须直接忽略，不重排不写盘
+    const fakeSidebar = { id: 'sidebar' };
+    const rectBeforeSide = rectCalls;
+    for (const { fn } of scrollerScrollListeners) fn({ target: fakeSidebar });
+    assert.equal(rectCalls, rectBeforeSide, '非 scroller 目标的滚动事件必须被首行守卫直接忽略');
+    assert.equal(writeCalls, writesBeforeRestoreScroll, '侧栏滚动不得写盘');
+
+    check({ hook, scroller, store, rafQueue, sectionEls, makeSection, resize,
+      scroll(top) {
+        scroller.scrollTop = top;
+        for (const { fn } of scrollerScrollListeners) fn({ target: scroller });
+      },
+      writes: () => writeCalls - writesBeforeRestoreScroll,
+    });
+    for (const fn of cleanups) fn();
+    assert.equal(scrollerScrollListeners.length, 0, '卸载时应干净注销 scroller 监听');
+  } finally {
+    if (prevObserver === undefined) delete globalThis.ResizeObserver; else globalThis.ResizeObserver = prevObserver;
+    if (prevHook === undefined) delete globalThis.__studymate_client_internals; else globalThis.__studymate_client_internals = prevHook;
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRaf;
+    if (prevCancelRaf === undefined) delete globalThis.cancelAnimationFrame; else globalThis.cancelAnimationFrame = prevCancelRaf;
+  }
+}
+
+test('#6 正文监听只装一次，忽略程序恢复与侧栏滚动，真实滚动照常写盘', () => {
+  withReadingScroller(({ rafQueue, scroll, writes, store }) => {
+    scroll(900);
+    while (rafQueue.length) rafQueue.shift()();
+    assert.ok(writes() > 0, '真实用户滚动后应正常写回 localStorage');
+    assert.equal(JSON.parse(store.get('studymate.reading.v1'))['demo::n1'].scrollTop, 900);
+  });
+});
+
+test('滚动后未等 rAF 立即切课，卸载前写入最后一次滚动位置', () => {
+  withReadingScroller(({ hook, scroll, writes, store }) => {
+    scroll(820);
+    scroll(960);
+    assert.equal(writes(), 0);
+    hook.attach(null);
+    assert.equal(writes(), 1);
+    const saved = JSON.parse(store.get('studymate.reading.v1'))['demo::n1'];
+    assert.equal(saved.scrollTop, 960);
+    assert.equal(saved.offset, 360);
+  });
+});
+
+test('恢复与用户滚动后连续重测，同高重测也保留段内偏移', () => {
+  withReadingScroller(({ resize, scroller, sectionEls, makeSection, scroll, rafQueue }) => {
+    while (rafQueue.length) rafQueue.shift()();
+    for (const [top, expected] of [[700, 780], [800, 880], [900, 1070]]) {
+      resize();
+      scroller.scrollHeight += 100;
+      sectionEls[1] = makeSection(1, 'sec-1', top, 1500);
+      resize();
+      assert.equal(scroller.scrollTop, expected);
+      scroll(expected);
+      if (top === 800) { scroll(970); while (rafQueue.length) rafQueue.shift()(); }
+    }
+  });
+});

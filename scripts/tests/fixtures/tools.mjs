@@ -1,13 +1,11 @@
-/* StudyMate 原生工具（`lib/tools/**`）的测试夹具。
+/* StudyMate 工作区与科目夹具。
    ────────────────────────────────────────────────────────────────────────
    为什么放 `fixtures/` 而不是 `scripts/tests/` 根下：`scripts/release/checks.mjs` 的套件覆盖
    断言会遍历 `scripts/tests/**`，而 `fixtures/` 目录被显式跳过（它是夹具，不是套件）——
    放别处会被当成「没登记的套件」把门禁红掉。
 
    数据**全部现造**在临时目录里、跑完即弃（ADR-0009：仓库里不存样例数据）。
-   夹具按**现行** `schemas/*.json` 写：三档词表（#71 之后 progress 与 curriculum 的 status
-   都只有 未开始 / 学习中 / 已学完），progress 里没有 mastery、也没有 misconceptions
-   （后者只剩 `misconceptions.yaml` 一个落点）。数据模型再变时这份夹具要跟着变。 */
+   夹具按**现行** `schemas/*.json` 写：三档词表（未开始 / 学习中 / 已学完）。 */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,16 +13,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
-/** 动态加载工具域（`.ts` 由 Node 原生类型擦除跑，与运行期同一条路）。 */
-export async function loadTools() {
-  return import(pathToFileURL(path.join(ROOT, 'lib/tools/index.ts')).href);
-}
-
 export async function loadCore(relative) {
   return import(pathToFileURL(path.join(ROOT, relative)).href);
 }
-
-/* ── 临时 HOME：工具按 `resolveWorkspace()` 读 DSH_HOME/studymate-config.yaml ── */
 
 export function tempDir(t, prefix) {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefix));
@@ -33,11 +24,11 @@ export function tempDir(t, prefix) {
 }
 
 /**
- * 造一个隔离的 HOME + DSH_HOME + 工作区，并把 `DSH_HOME` 指过去。
+ * 造一个隔离的临时 HOME + 配置 + 工作区目录，并把 `DSH_HOME` 指过去。
  * 返回的对象里 `workspace` 是工作区根（`.learning/` 在它下面）。
  */
 export function useHome(t, { withWorkspace = true } = {}) {
-  const home = tempDir(t, 'studymate-tools-home-');
+  const home = tempDir(t, 'studymate-home-');
   const dshHome = path.join(home, '.dsh');
   const workspace = path.join(home, '学习资料');
   fs.mkdirSync(dshHome, { recursive: true });
@@ -97,9 +88,6 @@ export function subjectYaml(slug, { name = '演示科目', status = '进行中' 
 
 /**
  * 造一个科目目录。默认两个概念节点、第一课带题库、第二课只有内容文件。
- * `options.subjectMemory` 给了就再写一份**科目记忆**（`<科目>/MEMORY.yaml`，#191）——
- * 默认不写：科目记忆是**按需存在**的（建科目时预置），要钉「它一个字都不进上下文」的
- * 用例自己显式带上，别的用例不必凭空多一份文件。
  * @returns {{dir: string, lessonsDir: string}}
  */
 export function writeSubject(workspace, slug, options = {}) {
@@ -154,107 +142,4 @@ export function writeSubject(workspace, slug, options = {}) {
     ].join('\n'));
   }
   return { dir, lessonsDir };
-}
-
-/* ── 假 ctx：把注册进来的定义收起来 ────────────────────────────────────── */
-
-/**
- * @param {{llm?: unknown}} options `llm` 给了就当 `ctx.get('llm')` 的返回值
- *   （不传 = 这个组合没挂模型服务）。
- */
-export function fakeContext(options = {}) {
-  const definitions = new Map();
-  const effects = [];
-  const disposed = [];
-  const cleanups = [];
-  const ctx = {
-    tools: {
-      register: (definition) => {
-        definitions.set(definition.name, definition);
-        const dispose = () => definitions.delete(definition.name);
-        disposed.push(dispose);
-        return dispose;
-      },
-    },
-    effect: (fn, label) => {
-      effects.push(label ?? '');
-      const cleanup = fn();
-      if (typeof cleanup === 'function') cleanups.push(cleanup);
-      return cleanup;
-    },
-    get: (name) => (name === 'llm' ? options.llm : undefined),
-  };
-  const dispose = async () => {
-    for (const fn of cleanups.splice(0).reverse()) await fn();
-  };
-  return { ctx, definitions, effects, disposed, dispose };
-}
-
-/** 调一个已注册工具的 body（真 dispatch 在真 DSH 探针里跑）。 */
-export function execute(ctx, name, args = {}) {
-  const definition = ctx.definitions.get(name);
-  if (!definition) throw new Error(`没有注册工具「${name}」：${[...ctx.definitions.keys()].join('、')}`);
-  return definition.execute(args, { signal: new AbortController().signal });
-}
-
-/* ── 输出契约：宿主支持 oneOf，纯函数子集不支持，所以这里自己补那一条 ──────
-
-   做法：先用「把 oneOf 掩成空注解」的等价 schema 过一遍纯函数校验器（它管
-   type / required / properties / additionalProperties / enum / const …），
-   再按原始 schema 逐点查被掩掉的 oneOf（必须**恰好一支**通过）。
-   为什么要自己写：宿主在真 dispatch 里用的是它自己那套（支持 oneOf），
-   而单测里能复用的是纯函数子集——不补这一条，`oneOf` 分支就会漏测。 */
-
-function maskOneOf(node) {
-  if (Array.isArray(node)) return node.map(maskOneOf);
-  if (!node || typeof node !== 'object') return node;
-  const out = {};
-  for (const [key, value] of Object.entries(node)) {
-    if (key === 'oneOf') continue;
-    out[key] = maskOneOf(value);
-  }
-  return out;
-}
-
-export async function outputProblems(schema, value) {
-  const { validateAgainstSchema } = await loadCore('lib/core/schema.ts');
-  const problems = [];
-  const walk = (node, candidate, path) => {
-    if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node.oneOf)) {
-      const hits = node.oneOf.filter((branch) => {
-        const branchProblems = validateAgainstSchema(candidate, maskOneOf(branch));
-        if (branchProblems.length > 0) return false;
-        const nested = [];
-        walk(branch, candidate, path);
-        for (const branchProblem of validateAgainstSchema(candidate, maskOneOf(branch))) {
-          void branchProblem;
-        }
-        return nested.length === 0;
-      });
-      if (hits.length !== 1) {
-        problems.push({ path, keyword: 'oneOf', message: `oneOf 命中 ${hits.length} 支` });
-      }
-      return;
-    }
-    if (Array.isArray(candidate) && node.items) {
-      candidate.forEach((item, index) => walk(node.items, item, [...path, index]));
-      return;
-    }
-    if (candidate && typeof candidate === 'object' && !Array.isArray(candidate) && node.properties) {
-      for (const [key, child] of Object.entries(node.properties)) {
-        if (Object.hasOwn(candidate, key)) walk(child, candidate[key], [...path, key]);
-      }
-    }
-  };
-  const base = validateAgainstSchema(value, maskOneOf(schema));
-  problems.push(...base);
-  walk(schema, value, []);
-  return problems;
-}
-
-/** 断言一份工具输出符合它自己声明的输出契约（宿主会在真 dispatch 里做同一件事）。 */
-export async function assertOutput(assert, definition, value) {
-  const problems = await outputProblems(definition.output.schema, value);
-  assert.deepEqual(problems, [], `${definition.name} 的返回值不符合 output.schema`);
 }

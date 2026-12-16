@@ -31,7 +31,7 @@
 3. **盲目刷课与备考失焦**：缺少清晰的倒计时时间表、间隔复做机制与错题回溯，面对真实考核无从下手；
 4. **学科适应不良**：传统学习工具常局限于纯 Python/JS 代码执行，数理推导、证明与人文社科案例分析无处安放。
 
-**`liangsheng-learning`（凉笙学习）** 旨在打破这些局限。本项目深度熔炼了 **StudyMate**（基于拓扑知识依赖图谱与 5 大后台子代理并发协同的工业级课程引擎）与 **Good-Learning**（专注于科学备考、四步例题拆解、双轨人类错题本与留白试卷打印的实战学习法），并升级至 **v3.1 大师教学引擎与确定性交接 CLI**，构建出一套**全学科、高保真、可沉淀、真证据**的自主学习操作系统。
+**`liangsheng-learning`（凉笙学习）** 旨在打破这些局限。本项目深度熔炼了 **StudyMate**（基于拓扑知识依赖图谱与 5 大后台子代理并发协同的工业级课程引擎）与 **Good-Learning**（专注于科学备考、四步例题拆解、双轨人类错题本与留白试卷打印的实战学习法），并随 [ADR-0019](docs/adr/0019-退役DSH与OpenAI适配聚焦Antigravity.md) 聚焦 **Google Antigravity** 与 **v3.1 大师教学引擎 + 确定性本地 CLI**，构建出一套**全学科、高保真、可沉淀、真证据**的自主学习操作系统。
 
 > **✨ 开源版说明**：本开源仓库已完成彻底脱敏，**不包含任何私人角色卡或个人学习数据**，默认工作区设为通用的 `~/StudyMate`，并随仓附带一套基于 **v3.1 通用大师教学动作手册（`teaching-playbook.md`）× Google LearnLM 教育原则** 的中立通用初始导师模板，真正做到安全、纯净、开箱即用。
 
@@ -57,7 +57,7 @@
 
 ### 4. 📓 双轨错题本机制与确定性交接 CLI
 - **机器跟踪轨（`misconceptions.yaml`）+ 人类复盘轨（`reference/错题本.md`）**：结构化追踪根因与处置状态，同步维护含 5 轮复做标记框（`☐`）的人类复盘账本，排障示例严格隔离标注 `[模拟]`；
-- **确定性 CLI 门禁（先验后档、原子归档、SVG 清洗）**：内置 `studymate handoff-check` / `handoff-apply` 校验跨设备批次、前置延迟复验日期与断点结转，内置 `studymate sanitize-svg` 确定性清洗思维模型静态 SVG（落盘 `reference/思维模型/`）。
+- **确定性 CLI 门禁（先验后档、原子归档、SVG 清洗）**：内置 `studymate handoff-check` / `handoff-apply` 校验跨设备批次、多切片合批、前置延迟复验日期与断点结转，内置 `studymate sanitize-svg` 确定性清洗思维模型静态 SVG（落盘 `reference/思维模型/`）。
 
 ### 5. 📄 离线交互式课件网页 +「📄 试卷留白打印模式」
 - 本地 CLI 一键导出自包含静态网页（`<工作区>/export/index.html`），内置离线 KaTeX 高清数学公式渲染、参考资料子目录分组折叠与代码语法高亮，**完全无需联网，双击即可流畅阅读**；
@@ -71,12 +71,12 @@
 
 ## 🏛️ 系统架构与工作流
 
-在 Google Antigravity 中，凉笙学习采用 **双顶层协同入口 + 5 大专属后台子代理编委 + `handoffs/` 沙箱交接** 的物理分窗架构：
+在 Google Antigravity 中，凉笙学习的 npm 包版本为 `2.0.4`。教学引擎 **v3.1** 按单课或切片交接，采用 **双顶层协同入口 + 5 大专属后台子代理编委 + `handoffs/` 沙箱交接** 的物理分窗架构：
 
 ```mermaid
 flowchart TD
     User["学生 (用户)"] <-->|"教务盘问 / 图解快闪 / 归档 / 导图 / 同步"| LL["教务总控窗 (liangsheng-learning)"]
-    User <-->|"1 窗 = 1 课：v3.1 大师教学引擎 + generative_ui"| LT["专场授课窗 (liangsheng-tutor)"]
+    User <-->|"1 窗 = 1 课或 1 个切片，按派单带学与交接"| LT["专场授课窗 (liangsheng-tutor)"]
 
     subgraph Subagents ["Antigravity 后台编委子代理 (agents/*.md)"]
         RS["资料收集角色 (resource-scout)"]
@@ -102,7 +102,7 @@ flowchart TD
     LL -->|"6. handoff-check/apply + 错题本 + 清洗 SVG"| Export["<学习库>/export/index.html\n(含试卷留白、思维模型与 2048x1180 SVG 导图)"]
 ```
 
-- **双窗隔离纪律**：教务总控窗（`liangsheng-learning`）负责意图路由、图解快闪、课程编排、5 子代理调度、切窗派单、`handoff-check`/`handoff-apply` 归档与口令同步；专场授课窗（`liangsheng-tutor`）专注 1 课或 1 小切片一对一带学，仅允许写入 `<subject_path>/handoffs/` 沙箱，不直接修改正式学习档案或运行 Git；
+- **双窗隔离纪律**：教务总控窗（`liangsheng-learning`）负责意图路由、图解快闪、课程编排、5 子代理调度、切窗派单、`handoff-check`/`handoff-apply` 归档与口令同步；专场授课窗（`liangsheng-tutor`）专注 1 课或 1 个切片一对一带学，仅允许写入 `<subject_path>/handoffs/` 沙箱，不直接修改正式学习档案或运行 Git；
 - **三层语态隔离**：总控窗仅按需读 `controller_voice_hint`、书面讲义仅注 `written_tone_hint`、专场授课窗按需加载 Tier 1 运行时人格卡且永不读 `lore/`；
 - **门禁纪律**：子代理交付物暂存至 `.stage/<角色>/deliver/`，经自查与锚点对账后原子合并入盘，**交付前 `.stage/` 必定清空**。
 
@@ -123,7 +123,7 @@ flowchart TD
 
 ## 📂 学习资产与工作区布局
 
-所有课程资料、个人笔记、做题证据与共享记忆均默认保存在本地专用工作区（默认优先级：用户显式指定 → `LIANGSHENG_STUDY_WORKSPACE` → `STUDYMATE_WORKSPACE` → `LEARN_WORKSPACE` → 默认 `~/StudyMate`）：
+所有课程资料、个人笔记、做题证据与共享记忆均默认保存在本地专用工作区（默认优先级：显式 `--workspace` → `LIANGSHENG_STUDY_WORKSPACE` → `STUDYMATE_WORKSPACE` → `LEARN_WORKSPACE` → 当前目录 `cwd`（含 `.learning/subjects/` 目录时）→ 默认 `~/StudyMate`；工作区判定均以 `.learning/subjects/` 目录为准）：
 
 ```text
 ~/StudyMate/
@@ -167,12 +167,14 @@ flowchart TD
 > **平时学习、复习、记笔记、查看课件，完全不需要进入源码目录，更不需要在此处新建学习文件！**
 > 您的日常自学书房默认在 [~/StudyMate](#-学习资产与工作区布局)（也可通过环境变量 `LIANGSHENG_STUDY_WORKSPACE` 自定义到任意目录）。平时只需在 Antigravity 聊天窗口中说一句话（如“开启凉笙学习”），或双击学习库里的 `export/index.html` 即可。
 
+遵循 [ADR-0018](docs/adr/0018-脱离上游独立维护.md) 与 [ADR-0019](docs/adr/0019-退役DSH与OpenAI适配聚焦Antigravity.md)，本仓库已收敛聚焦 **Google Antigravity** 与本地离线导出 CLI：
+
 | 目录 / 文件 | 作用与通俗解释 | 平时是否需要动？ |
 | --- | --- | --- |
-| `skills/` | **技能本体与多平台适配总根**：集中存放 `liangsheng/`（教务总控、带学讲师与 `references/` 手册）、`roles/`（12 个角色与协议技能）、`dsh/`（DSH 预设）与 `platforms/`（Antigravity/OpenAI 适配模板）。 | ✏️ 仅调整提示词或二开时维护；安装副本在 `~/.gemini/config`，勿手改 |
-| `bin/` | **命令行工具箱**：包含 CLI 入口 `studymate.mjs` 及按宿主分组的 `antigravity/`、`openai/`、`shared/` 构建辅助模块，提供离线网页导出、2048 复盘思维导图渲染、交接核验归档（`handoff-check`/`handoff-apply`）、SVG 清洗（`sanitize-svg`）与插件打包。 | ❌ 引擎自带工具脚本，保持原样 |
+| `skills/` | **技能本体与平台适配总根**：集中存放 `liangsheng/`（教务总控、带学讲师双顶层入口与 `references/` 手册）、`roles/`（12 个角色与协议技能）与 `platforms/antigravity/`（Antigravity 插件清单与双入口分流规则）。 | ✏️ 仅调整提示词或二开时维护；安装副本在 `~/.gemini/config`，勿手改 |
+| `bin/` | **命令行工具箱**：包含 CLI 入口 `studymate.mjs` 及 `antigravity/`、`shared/` 构建辅助模块，提供 `build-antigravity`、`export`、`summary-map`、`sanitize-svg`、`handoff-check`、`handoff-apply` 共 6 个本地确定性子命令。 | ❌ 引擎自带工具脚本，保持原样 |
 | `templates/` | **空白档案与模板库**：包含 `records/`（记忆、档案、`local-env.yaml` 与 `workspace.gitignore` 模板）、`reference/`（知识清单/计划/错题本模板）、`personas/`（LearnLM 通用初始导师模板 `mentor.md`）与 `lab/` / `lab-archetypes/`（三大实验演练场骨架）。 | ❌ AI 建课时自动读取调用 |
-| `lib/` | **核心引擎与阅读器源码**：采用 TypeScript 编写，按依赖域划分为 `core/`、`util/`、`data/`、`routes/`、`host/`、`tools/`、`tasks/`、`watch/`、`ask/`、`lab/`、`export/`、`reach/`、`katex/` 与前端 `client.js`。 | ❌ 核心源代码，勿随意手改 |
+| `lib/` | **核心引擎与离线阅读器源码**：采用 TypeScript 编写，按严格架构依赖域收敛为 `core/`、`util/`、`data/`、`export/`、`katex/` 与离线阅读端前端 `client.js`。 | ❌ 核心源代码，勿随意手改 |
 | `schemas/` · `docs/` · `scripts/` | **格式契约、技术档案与门禁测试**：分别承载 JSON Schema 校验基准、ADR/规范/使用文档，以及全套单元测试与静态检查脚本。 | 📖 文档供查阅，测试供验证 |
 | `AGENTS.md` · `GLOSSARY.md` · `CONTRIBUTING.md` | **工程准则、术语词表与贡献规范**。 | 📖 开发者参考 |
 
@@ -217,10 +219,10 @@ node bin/studymate.mjs build-antigravity --install
 - **专场带学窗（新窗口执行派单或断点续学）**：
   - *`/liangsheng-tutor 请按派单卡开课：<subject_path>/handoffs/dispatch-*.md`*
 
-### 3. 常用本地 CLI（导出、导图、交接核验与 SVG 清洗）
+### 3. 常用本地 CLI（导出、导图、SVG 清洗与授课交接门禁）
 
 ```powershell
-# 显式指定工作区导出全部科目（建议始终传 --workspace 避免双装宿主环境漂移）
+# 显式指定工作区导出全部科目（建议始终传 --workspace 避免环境漂移）
 node "bin/studymate.mjs" export --workspace "~/StudyMate"
 
 # 仅导出特定科目
@@ -229,12 +231,14 @@ node "bin/studymate.mjs" export --workspace "~/StudyMate" --subject "cpp-primer"
 # 生成 2048×1180 高清复盘思维导图（SVG）
 node "bin/studymate.mjs" summary-map "<输入.json>" "<subject_path>/reference/复盘导图/每日复盘导图-<YYYY-MM-DD>.svg"
 
-# 确定性清洗思维模型 SVG 为静态可移植 SVG
+# 确定性清洗思维模型 SVG 为静态安全矢量图（原位替换传 --in-place）
 node "bin/studymate.mjs" sanitize-svg "<输入.svg>" "<subject_path>/reference/思维模型/<node_id>-<模型名>.svg" --json
 
-# 交接稿只读核验与原子归档
-node "bin/studymate.mjs" handoff-check --workspace "~/StudyMate" --file "<handoff.md>" --json
-node "bin/studymate.mjs" handoff-apply --workspace "~/StudyMate" --file "<handoff.md>" --json
+# 只读核验同批次已集齐的末片（或 full）授课交接终稿，不移动文件
+node "bin/studymate.mjs" handoff-check --workspace "~/StudyMate" --file "<末片或full交接稿.md>" --json
+
+# 仅在核验通过、账本更新与导出完成后，原子归档同批次派单、断点与终稿
+node "bin/studymate.mjs" handoff-apply --workspace "~/StudyMate" --file "<末片或full交接稿.md>" --json
 ```
 
 - 导出完成后，在现代浏览器中直接打开 `<工作区>/export/index.html`；
@@ -244,8 +248,9 @@ node "bin/studymate.mjs" handoff-apply --workspace "~/StudyMate" --file "<handof
 
 ```bash
 npm test
-node --test scripts/tests/test_liangsheng_fusion.mjs scripts/tests/test_cli_mvp.mjs
+npm run guard:export
 npm run test:benchmark
+npm run test:release
 ```
 
 ---
@@ -257,9 +262,9 @@ npm run test:benchmark
 - **不做什么**：日常软件开发、排障、代码审查与仓库维护请求**不会**自动进入学习流程；本体系不替代官方考试评分、学历或职业能力认证，也不对考试分数作承诺。
 
 ### 兼容范围（宿主与平台）
-- **双顶层入口专用宿主**：`liangsheng-learning` 与 `liangsheng-tutor` 专为 **Google Antigravity** 宿主设计（依赖 `invoke_subagent`、`ask_question`、`generative_ui` / 伴学 Artifact 与全局技能目录），通过 `node bin/studymate.mjs build-antigravity --install` 完整部署；仅导入 `studymate-antigravity.zip` 时自动回退插件内置 `learning-system` 单入口。
-- **多宿主底座兼容**：底层 `skills/roles/`、数据骨架与离线导出 CLI 同时支持 DSH 与 OpenAI/Codex（见 [安装说明](docs/使用/安装.md) 与 [Codex 与 ChatGPT](docs/使用/Codex与ChatGPT.md)）。
-- **操作系统与运行时**：核心引擎基于 Node.js（零 Python 依赖），离线导出页面需本机具备 React（`npm i -g react react-dom` 或设置 `STUDYMATE_REACT_DIR`）；兼容 Windows、macOS 与 Linux，默认学习工作区定位 `~/StudyMate`（可通过环境变量或 `--workspace` 显式指定）。
+- **聚焦 Google Antigravity**：`liangsheng-learning` 与 `liangsheng-tutor` 双顶层入口及 5 大后台子代理专为 **Google Antigravity** 宿主设计（依赖 `invoke_subagent`、`ask_question`、`generative_ui` / 伴学 Artifact 与全局技能目录），通过 `node bin/studymate.mjs build-antigravity --install` 完整部署；仅导入 `studymate-antigravity.zip` 时自动回退插件内置 `learning-system` 单入口（详见 [安装说明](docs/使用/安装.md) 与 [Antigravity 使用指南](docs/使用/Antigravity.md)）。
+- **已退役宿主说明**：DSH 宿主运行时、OpenAI/Codex 插件适配与旧 Python 导图脚本已随 [ADR-0019](docs/adr/0019-退役DSH与OpenAI适配聚焦Antigravity.md) 正式退役，插件构建、离线阅读、复盘导图、思维模型清洗与授课交接门禁均通过本地确定性 CLI（`build-antigravity`、`export`、`summary-map`、`sanitize-svg`、`handoff-check`、`handoff-apply`）完成。
+- **操作系统与运行时**：核心引擎基于 Node.js（零 Python 依赖），离线导出页面需本机具备 React（`npm i -g react react-dom` 或设置 `STUDYMATE_REACT_DIR`）；兼容 Windows、macOS 与 Linux，默认学习工作区定位 `~/StudyMate`（可通过环境变量、工作区 `cwd` 或 `--workspace` 显式指定）。
 
 ### 本地工作区、隐私与 Git 数据权限
 - **本地存储与零云端上传**：全部课程大纲、进度、误解库、错题本与人格设定均保存在本机 `<LEARN_WORKSPACE>` 下，引擎本身不收集、不上传学习记录，也不要求或存储第三方 API Key / 账号凭据。

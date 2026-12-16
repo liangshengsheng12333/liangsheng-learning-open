@@ -456,10 +456,7 @@ function buildFixture(dir, payload, name = 'reading-routes-fixture.html') {
       json: function () { return Promise.resolve({ error: '夹具没有这条接口：' + url }); },
     });
   };
-  // 变更推送（#74）：阅读端挂载即订阅 /api/studymate/events。夹具页走 file://，那条请求只会
-  // 被拦掉、变成一条「失败请求」——而推送不在这一面的验收面上。lib/client.js 认这个早退
-  // （typeof EventSource !== 'function' 就不订阅），所以收掉它，别让注定失败的请求污染判据。
-  // 这条通道本身由 browser/watch_push_test.mjs 与真 DSH 探针覆盖。
+  // file:// 夹具只测试离线渲染与布局。
   window.EventSource = undefined;
   /* 公式资源（#91）：这一页走 file://，Host 半那条投送路由（/api/studymate/math/…）到不了
      任何服务端——真去取只会得到一条「失败请求」，而公式**排版**不在这一面的验收面上（这一面
@@ -746,6 +743,8 @@ const QUIZ_PROBE = `(() => {
     mode: lesson ? lesson.getAttribute('data-right-mode') : null,
     open: lesson ? lesson.getAttribute('data-right') : null,
     brand, tabs, cards, groups,
+    guide: q('[data-proto="ask-guide"]')?.textContent || '',
+    hasSessionActions: !!q('[data-proto="qa-new"], [data-proto="qa-history"], [data-proto="qa-chip"]'),
     // 题型徽标的参照物：正文里的「练习」徽标是同一个画法，但它在一条 align-items:center 的行里，
     // 高度就是「贴字」的天然高度——拿它当尺子，就不用钉任何像素值
     markerBadge: box(q('.smb-qmark__badge')),
@@ -1173,7 +1172,7 @@ try {
          恰恰靠换底色 + 描边）。品牌色是现解出来的，不写死。 */
       const selected = seen.tabs.filter((one) => one.selected);
       const unselected = seen.tabs.filter((one) => !one.selected);
-      check(`${tag} 右栏两个 tab 恰好选中一个（题目 / 问答）`,
+      check(`${tag} 右栏两个 tab 恰好选中一个（题目 / 提问指引）`,
         seen.tabs.length === 2 && selected.length === 1 && seen.tabs[0].text.indexOf('题目') === 0,
         JSON.stringify(seen.tabs.map((one) => ({ text: one.text, selected: one.selected }))));
       check(`${tag} 右栏 tab 的选中态是下划线：底边是品牌色（未选中的不是）`,
@@ -1255,13 +1254,13 @@ try {
         && current[0].box.y + 8 <= marked.pane.box.y + marked.pane.box.h,
         JSON.stringify({ group: current.length === 1 ? current[0].box : null, pane: marked.pane && marked.pane.box }));
 
-      /* 条目 21 的另一半：切到「问答」再切回来，上次作答那句还在（别在切 tab 的路上丢了）。 */
+      /* 条目 21 的另一半：切到「提问指引」再切回来，上次作答那句还在（别在切 tab 的路上丢了）。 */
       await ctx.evaluate(clickTab(1));
       await ctx.sleep(300);
       const asked = await ctx.evaluate(QUIZ_PROBE);
-      check(`${tag} 切到「问答」tab：选中态跟着换人，面板换成问答`,
+      check(`${tag} 切到「提问指引」tab：选中态跟着换人，面板提示如何在学习窗口提问`,
         asked.tabs.filter((one) => one.selected).length === 1 && asked.tabs[1].selected === true
-        && !!asked.bodyText, JSON.stringify(asked.tabs.map((one) => ({ text: one.text, selected: one.selected }))));
+        && !!asked.bodyText && /Antigravity.*学习窗口/.test(asked.guide) && !asked.hasSessionActions, JSON.stringify(asked.tabs.map((one) => ({ text: one.text, selected: one.selected }))));
       await ctx.evaluate(clickTab(0));
       await ctx.sleep(300);
       const back = await ctx.evaluate(QUIZ_PROBE);
@@ -1271,9 +1270,7 @@ try {
         && back.groups.filter((one) => one.current === 'true')[0].no === clickedGroup,
         JSON.stringify({ review: back.review, groups: back.groups.map((one) => ({ no: one.no, current: one.current })) }));
 
-      /* 就地答一题：那句「上次选了 …」要跟着换成刚落下的这一次。
-         夹具页的 fetch 是 stub 的（作答接口回 404），所以这一条断的是**界面**的即时读数，
-         落盘那一半由 attempts_test.mjs 在真 HTTP 迷你宿主上验——这里不假装它落了盘。 */
+      // 就地答一题，上次作答应更新为本页判分结果。
       await ctx.evaluate(`(() => {
         const opts = document.querySelectorAll('.smb-q .smb-opt');
         if (opts.length < 3) throw new Error('第一题没有三个选项');

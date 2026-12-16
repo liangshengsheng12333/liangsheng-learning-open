@@ -1,10 +1,9 @@
 /* ─────────────────────────────────────────────────────────────────────────
    StudyMate · 构建期 —— 零依赖的确定性 ZIP 写入
 
-   为什么自己写：两个无头宿主插件的构建（`bin/openai/openai-plugin.mjs`、
-   `bin/antigravity/antigravity-plugin.mjs`）都要打一个 ZIP 出来。这条以前借 Python 的 `zipfile`
-   完成，Python 随 #83 退役，而**不能为此引一个运行时依赖**——这个包是零依赖的，
-   构建器也不该把依赖图撑开。
+   为什么自己写：Antigravity 插件构建（`bin/antigravity/antigravity-plugin.mjs`）需要打一个
+   ZIP 出来。这条以前借 Python 的 `zipfile` 完成，Python 随 #83 退役，而**不能为此引一个
+   运行时依赖**——这个包是零依赖的，构建器也不该把依赖图撑开。
 
    “确定性”是硬要求：同样的输入必须产出**逐字节相同**的归档（测试会重建一次比对），
    所以时间戳固定、条目顺序按路径排序、压缩参数固定（deflateRawSync 默认档）。

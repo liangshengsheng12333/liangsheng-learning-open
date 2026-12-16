@@ -408,3 +408,19 @@ test('标题清成一个空名字时用兜底文件名，不让写入失败', ()
   // 标题仍然是学生写的那个，只是文件名换了兜底
   assert.equal(result.entry.title, '...');
 });
+
+test('工作区 .learning 或 subjects 联接到外部时拒绝读写参考资料', () => {
+  const real = makeSubject();
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  const linkedWs = path.join(real.root, 'linked-ws');
+  fs.mkdirSync(path.join(linkedWs, '.learning'), { recursive: true });
+  fs.symlinkSync(path.join(real.workspace, '.learning', 'subjects'), path.join(linkedWs, '.learning', 'subjects'), linkType);
+  assert.equal(referenceVersion({ workspace: linkedWs, subject: SUBJECT }), '');
+  assert.equal(readReference({ workspace: linkedWs, subject: SUBJECT, relPath: 'notes.md' }), null);
+  const res = writeReference({
+    workspace: linkedWs, subject: SUBJECT, title: '越界写', markdown: '正文\n',
+    expectedVersion: '0000000000000000', operationId: op('linked-subjects'), now: 0,
+  });
+  assert.equal(res.ok, false);
+  assert.equal(res.error.code, 'subject-invalid');
+});

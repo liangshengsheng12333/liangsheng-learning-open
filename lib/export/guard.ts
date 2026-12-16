@@ -10,7 +10,7 @@
      page（index.html / host.js / boot.js / studymate-client.js / vendor 的包装壳）
          全规则扫。这几个文件是浏览器要执行的，出现 Node 专用东西一定是漏了。
      data（data.js）
-         只扫**载荷之前那一段**（`window.__STUDYMATE_EXPORT__ = ` 之前的注释与赋值）。
+         扫描 JSON 字符串载荷前后的全部代码。
          载荷是 JSON，里面出现的 require 调用是课件正文（讲 Node 的那一课、代码块里的示例），
          拿它判失败是假阳性——它的角色是数据，只会被 JSON.parse，不会被执行。
      manifest（export.json）
@@ -47,7 +47,7 @@ export interface LeakRule {
   /** 规则在找什么（错误消息里照读）。 */
   what: string;
   pattern: RegExp;
-  /** 哪些角色适用（`data` 只扫载荷之前那段，见文件头）。 */
+  /** 哪些角色适用（`data` 扫描载荷前后，见文件头）。 */
   roles: readonly ProductRole[];
 }
 
@@ -113,8 +113,26 @@ export interface GuardFile {
   text?: string;
 }
 
-/** `data.js` 里载荷从哪开始：这之前是导出器写的那几行，属于「代码」。 */
-const DATA_PAYLOAD_MARK = 'window.__STUDYMATE_EXPORT__ = ';
+/** 只遮住 JSON.parse 的单个字符串参数。损坏的载荷仍要扫描全部代码。 */
+function maskPayload(text: string): string | null {
+  const mark = 'window.__STUDYMATE_EXPORT__ = JSON.parse(';
+  const at = text.indexOf(mark);
+  if (at < 0) return null;
+  const start = at + mark.length;
+  if (text[start] !== '"') return null;
+  for (let i = start + 1; i < text.length; i++) {
+    if (text[i] === '\\') { i++; continue; }
+    if (text[i] !== '"') continue;
+    if (text[i + 1] !== ')') return null;
+    try {
+      JSON.parse(JSON.parse(text.slice(start, i + 1)));
+    } catch {
+      return null;
+    }
+    return text.slice(0, start) + '""' + text.slice(i + 1);
+  }
+  return null;
+}
 
 /** 一条规则在一个区域里第一个命中。 */
 function firstHit(text: string, rule: LeakRule): { line: number; excerpt: string } | null {
@@ -125,6 +143,14 @@ function firstHit(text: string, rule: LeakRule): { line: number; excerpt: string
   const start = text.lastIndexOf('\n', at) + 1;
   const end = text.indexOf('\n', at);
   return { line, excerpt: text.slice(start, end < 0 ? text.length : end).trim().slice(0, 200) };
+}
+
+/** 本机绝对路径在产物中可能出现的等价形式（原串、POSIX `/` 形式、以及 JSON 转义后的反斜杠形式）。 */
+function machinePathVariants(machinePath: string): string[] {
+  const posix = machinePath.split('\\').join('/');
+  const jsonEscaped = JSON.stringify(machinePath).slice(1, -1);
+  const posixJsonEscaped = JSON.stringify(posix).slice(1, -1);
+  return [...new Set([machinePath, posix, jsonEscaped, posixJsonEscaped, JSON.stringify(jsonEscaped).slice(1, -1)])].filter((value) => value.length > 1);
 }
 
 /**
@@ -158,36 +184,35 @@ export function scanLeaks(
         });
       }
     } else {
+      let code = text;
+      if (file.role === 'data') {
+        const masked = maskPayload(text);
+        if (masked === null) {
+          violations.push({
+            path: file.path, rule: 'data-payload', what: '缺少有效的离线数据赋值',
+            line: 1, excerpt: text.slice(0, 120),
+          });
+        } else code = masked;
+      }
       for (const rule of LEAK_RULES) {
         if (!rule.roles.includes(file.role)) continue;
-        if (file.role === 'data') {
-          // 只扫载荷之前那段（见文件头：JSON 里的 require 调用是课件正文）
-          const mark = text.indexOf(DATA_PAYLOAD_MARK);
-          if (mark < 0) {
-            violations.push({
-              path: file.path, rule: 'data-payload', what: `${DATA_PAYLOAD_MARK} 不见了（data.js 被改过）`,
-              line: 1, excerpt: text.slice(0, 120),
-            });
-            break;
-          }
-          const hit = firstHit(text.slice(0, mark), rule);
-          if (hit) violations.push({ path: file.path, rule: rule.id, what: rule.what, ...hit });
-          continue;
-        }
-        const hit = firstHit(text, rule);
+        const hit = firstHit(code, rule);
         if (hit) violations.push({ path: file.path, rule: rule.id, what: rule.what, ...hit });
       }
     }
 
     for (const machinePath of machinePaths) {
-      const at = text.indexOf(machinePath);
-      if (at < 0) continue;
-      violations.push({
-        path: file.path, rule: 'machine-path',
-        what: `导出这台机器的绝对路径（${machinePath}）`,
-        line: text.slice(0, at).split('\n').length,
-        excerpt: text.slice(Math.max(0, at - 40), at + machinePath.length + 40).replace(/\n/g, ' '),
-      });
+      for (const variant of machinePathVariants(machinePath)) {
+        const at = text.indexOf(variant);
+        if (at < 0) continue;
+        violations.push({
+          path: file.path, rule: 'machine-path',
+          what: `导出这台机器的绝对路径（${machinePath}）`,
+          line: text.slice(0, at).split('\n').length,
+          excerpt: text.slice(Math.max(0, at - 40), at + variant.length + 40).replace(/\n/g, ' '),
+        });
+        break;
+      }
     }
   }
   return violations;

@@ -1,6 +1,6 @@
 ---
 name: liangsheng-learning
-description: "凉笙学习教务总控入口：当用户说开启凉笙学习、我想学、帮我备考、继续学习、考考我、做复盘导图、同步/拉取/上传进度、图解快闪，或带 handoffs 交接稿归档入账时触发。负责图解快闪、建课派单、归档错题与同步；不用于单课带学（交 liangsheng-tutor）或普通编程开发。"
+description: "凉笙学习教务总控入口：当用户说开启凉笙学习、我想学、帮我备考、无派单或断点的继续学习、考考我、做复盘导图、同步/拉取/上传进度、图解快闪，或检查交接或归档入账（含派单、断点）时触发。负责图解快闪、建课派单、归档错题与同步；不用于单课带学（交 liangsheng-tutor）或普通编程开发。"
 ---
 
 # 凉笙学习 · 教务总控调度器 (`liangsheng-learning`)
@@ -11,7 +11,8 @@ description: "凉笙学习教务总控入口：当用户说开启凉笙学习、
 
 - **学习工作区 `<LEARN_WORKSPACE>`**：按 `显式指定 → LIANGSHENG_STUDY_WORKSPACE → STUDYMATE_WORKSPACE → LEARN_WORKSPACE → 默认 ~/StudyMate` 定位。
 - **插件与引擎根**：`<root>` = `{{PLUGIN_ROOT}}`（只读插件包，含角色技能、模板与 schema）；`<ENGINE_ROOT>` = `{{ENGINE_ROOT}}`（本地引擎源码与 CLI）。
-- **统一 CLI 调用顺序**：`.learning/local-env.yaml` 配置的 CLI 路径 → `node "{{ENGINE_ROOT}}/bin/studymate.mjs"` → 全局 `studymate`（始终显式传 `--workspace "<LEARN_WORKSPACE>"`；严禁用 `npx -y @yunmiao/studymate@latest` 覆盖本地版；缺 React 时按 `local-env.yaml` 设 `STUDYMATE_REACT_DIR`）。
+- **统一 CLI 调用顺序**：`.learning/local-env.yaml` 配置的 CLI 路径 → `node "{{ENGINE_ROOT}}/bin/studymate.mjs"` → 全局 `studymate`（严禁用 `npx -y @yunmiao/studymate@latest` 覆盖本地版；缺 React 时按 `local-env.yaml` 设 `STUDYMATE_REACT_DIR`）。
+- **参数边界**：工作区类 CLI（`export`、`handoff-check`、`handoff-apply`）始终显式传 `--workspace "<LEARN_WORKSPACE>"`；文件/构建类 CLI（`summary-map`、`sanitize-svg`、`build-antigravity`）不传 `--workspace`（前两者用显式输入输出路径；`build-antigravity` 以本地引擎为输入，按需用 `--output <目录>` 指定自定义输出或 `--install` 本机安装，两者互斥）。
 - **关键资产边界**：单机环境表 `<LEARN_WORKSPACE>/.learning/local-env.yaml`（不入 Git）；讲师注册表 `<LEARN_WORKSPACE>/.learning/personas/registry.yaml`；派单与交接沙箱 `<subject_path>/handoffs/`（已入账归入 `handoffs/archive/`）。
 
 ## 顶层架构约定（高于底层插件）
@@ -27,11 +28,11 @@ description: "凉笙学习教务总控入口：当用户说开启凉笙学习、
 
 **硬规则**：先判定用户意图，再决定是否初始化工作区或加载底层协议——**路由前严禁预建 `.learning/MEMORY.yaml` 或预读 `learning-system`/`record-keeping`**。
 
-1. **图解快闪**（「图解快闪 / 快速图解 / 画图讲懂…」且不要求建课/归档/同步）：直接短路跳过初始化与协议加载，在当前窗用单图分层步进微件（1 张完整 SVG + 极简步进栏，落盘当前会话 Artifact 根目录、`<= 450px` 无外框、用宿主主题语义变量、确认写盘后再 `<agent-embed>`；不可预览时直接降级 Mermaid + 表格）讲透单点，严守「真图非方框、完整人话、真术语配白话、防压字」4 条，不建课、不写任何正式档案。
+1. **图解快闪**（「图解快闪 / 快速图解 / 画图讲懂…」且不要求建课/归档/同步/检查交接）：直接短路跳过初始化与协议加载，在当前窗用单图分层步进微件（1 张完整 SVG + 极简步进栏，落盘当前会话 Artifact 根目录、`<= 450px` 无外框、用宿主主题语义变量、确认写盘后再 `<agent-embed>`；不可预览时直接降级 Mermaid + 表格）讲透单点，严守「真图非方框、完整人话、真术语配白话、防压字」4 条，不建课、不写任何正式档案。
 2. **同步 / 拉取 / 上传进度**：**不预建任何文件**，先读 [references/dispatch-and-sync.md](references/dispatch-and-sync.md) 执行 Git 同步流，防止新设备首次 `pull --rebase --autostash` 撞上未追踪文件。
 3. **方向探索**（「不知道学什么 / 选方向」）：仅按需加载 `{{PLUGIN_ROOT}}/skills/learning-discovery/SKILL.md`，未确认建课前不写 `MEMORY.yaml`。
 4. **考考我 / 抽测复习**：已有科目时，优先基于该科 `misconceptions.yaml` / `reference/错题本.md` 或近期节点签发抽测复习派单卡交 `/liangsheng-tutor`（或在用户明确要题库时按需补练），不无故重走建课流程。
-5. **回窗交接归档**（携 `*-handoff.md` / `*-checkpoint.md` 回窗或处理同步发现的待办）：执行下方「动作三｜交接核验与先验后档闭环」。
+5. **检查交接或回窗归档**（即使携带派单或断点，检查、归档和同步意图优先于授课；仅检查时只读不入账）：执行下方「动作三｜交接核验与先验后档闭环」。
 6. **建课 / 备课 / 续学 / 备考**：按需懒加载 `{{PLUGIN_ROOT}}/skills/learning-system/SKILL.md` 与 `{{PLUGIN_ROOT}}/skills/record-keeping/SKILL.md`，核验 `.learning/subjects/` 与 `.learning/MEMORY.yaml`（缺失从 `{{PLUGIN_ROOT}}/templates/records/MEMORY.yaml` 复制），按自学模式（`curriculum.yaml` + `reference/KNOWLEDGE_LIST.md`）或备考模式（叠加 `reference/PLAN.md`）调度 5 子代理（派工必传 `<ENGINE_ROOT>`），随后执行切窗派单。
 
 ## 目录治理与融合机制
@@ -54,9 +55,10 @@ description: "凉笙学习教务总控入口：当用户说开启凉笙学习、
 
 ### 动作三｜交接核验与先验后档闭环
 
-**严禁先移 `archive/` 再核验**！回收 `*-handoff.md` 时必须按以下 4 步顺序执行（`*-checkpoint.md` 留根目录待续学，不入 `archive/`）：
+**严禁先移 `archive/` 再核验**！回收 `*-handoff.md` 时按以下 4 步执行（`*-checkpoint.md` 留根目录待续学，不入 `archive/`；多切片如 `p1`/`p2` 的**非终切片**交接稿经检查后**留根暂存、不移 `archive/`**，阶段错因保留在交接稿并继续签发下一切片，待同 `handoff_batch` 全部切片集齐后以**末片**合批归档）：
 
-1. **CLI 只读核验（门禁前置）**：先运行 `node "{{ENGINE_ROOT}}/bin/studymate.mjs" handoff-check --workspace "<LEARN_WORKSPACE>" --file "<handoff.md>" --json`。CLI 会按 `--workspace` 物理路径容忍跨设备 `workspace` 差异，自动发现并汇总同切片未归档 `*-checkpoint.md`，校验 `part`/`total_parts`/`handoff_batch` 与实验前置延迟日期。若返回 `ok: false`（`blocked` 或 `needs_delayed_recheck`），**绝不归档**，按 `errors`/`downgrades` 向学生说明缺口或跨日复验要求。
-2. **更新核心账本**：结合核验通过的终稿与结转的 `checkpoints` 证据，更新 `progress.yaml`（若 `downgrades` 非空，明确将对应已学完前置回退为 `学习中`；实验通过按级联置位）、按 `(error_id / topic, 出处, 错因)` 去重更新 `misconceptions.yaml`（对齐 `{{PLUGIN_ROOT}}/schemas/misconceptions.schema.json`）与 `reference/错题本.md`（按 `{{PLUGIN_ROOT}}/templates/reference/ERROR_BOOK.md`）、同步 `KNOWLEDGE_LIST.md`/`PLAN.md`、追加 `learning-records/`，并仅将确有跨课复用的 `visual_metaphors` 按合法块映射条目写入科目 `MEMORY.yaml` 的 `积累:`。
+1. **CLI 只读核验（门禁前置）**：集齐同批次全部切片后，以末片（或 `full`）运行 `node "{{ENGINE_ROOT}}/bin/studymate.mjs" handoff-check --workspace "<LEARN_WORKSPACE>" --file "<末片或full交接稿.md>" --json`。CLI 会按 `--workspace` 物理路径容忍跨设备 `workspace` 差异，自动发现并汇总同批次所有未归档切片与 `*-checkpoint.md`，校验 `part`/`total_parts`/`handoff_batch` 与实验前置延迟日期（若对非终切片调用，CLI 返回 `尚未到最后一片` 属正常留根保护，勿误判打回）。仅检查交接时报告结果即停，全程只读。
+   - **失败分支**：其余 `ok: false`（`blocked` 或 `needs_delayed_recheck`）时**绝不归档**。前置未通过或需跨日复验时，按 `errors` 说明缺口，按 `downgrades` 将列出的已学完前置降级为 `学习中`，安排补练或跨日复验。到此停止，不执行步骤 2–4。
+2. **通过分支（仅 `ok: true` 且要求入账）**：结合核验通过的终稿与结转的 `checkpoints` 证据，更新 `progress.yaml`（实验通过按级联置位）、按 `(error_id / topic, 出处, 错因)` 去重更新 `misconceptions.yaml`（对齐 `{{PLUGIN_ROOT}}/schemas/misconceptions.schema.json`）与 `reference/错题本.md`（按 `{{PLUGIN_ROOT}}/templates/reference/ERROR_BOOK.md`）、同步 `KNOWLEDGE_LIST.md`/`PLAN.md`、追加 `learning-records/`，并仅将确有跨课复用的 `visual_metaphors` 按合法块映射条目写入科目 `MEMORY.yaml` 的 `积累:`。
 3. **思维模型 SVG 清洗与导出**：若交接稿含待收藏模型 SVG，将 `<模型名>` 非法路径字符替换为 `-` 后写入临时文件，调用 `node "{{ENGINE_ROOT}}/bin/studymate.mjs" sanitize-svg "<in.svg>" "<subject_path>/reference/思维模型/<node_id>-<模型名>.svg" --json` 确定性清洗落盘（严禁手工正则替换）；按需生成复盘导图并执行 `studymate export --workspace "<LEARN_WORKSPACE>"` 刷新离线网页。
-4. **原子归档与汇报**：上述 1–3 步全部完成后，执行 `node "{{ENGINE_ROOT}}/bin/studymate.mjs" handoff-apply --workspace "<LEARN_WORKSPACE>" --file "<handoff.md>" --json`（仅在需要 CLI 同步写单节点进度时核对 frontmatter 含 `update_progress: true` 与 `evidence_kind`），确认 `ok: true` 将终稿、匹配派单卡与结转断点原子归入 `handoffs/archive/`；最后用 `controller_voice_hint` 口吻简明汇报入账结果与下一步选择。
+4. **原子归档与汇报**：上述 1–3 步全部完成后，以末片（或 `full`）执行 `node "{{ENGINE_ROOT}}/bin/studymate.mjs" handoff-apply --workspace "<LEARN_WORKSPACE>" --file "<末片或full交接稿.md>" --json`（仅在需要 CLI 同步写单节点进度时核对 frontmatter 含 `update_progress: true` 与 `evidence_kind`），确认 `ok: true` 将同批次全部切片终稿、匹配派单卡与结转断点原子归入 `handoffs/archive/`；最后用 `controller_voice_hint` 口吻简明汇报入账结果与下一步选择。

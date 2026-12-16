@@ -204,9 +204,11 @@ test('Antigravity 技能与子代理无工具拼接病句且阶段目录占位�
   }
 
   const tplReadme = fs.readFileSync(path.join(root, 'templates', 'README.md'), 'utf8');
-  for (const entry of ['KNOWLEDGE_LIST.md', 'PLAN.md', 'ERROR_BOOK.md', 'lab/', 'lab-archetypes/']) {
+  for (const entry of ['records/workspace.gitignore', 'KNOWLEDGE_LIST.md', 'PLAN.md', 'ERROR_BOOK.md', 'lab/', 'lab-archetypes/']) {
     assert.ok(tplReadme.includes(entry), `templates/README.md 缺少模板清单项：${entry}`);
   }
+  assert.ok(!tplReadme.includes('空映射 `{}`'), 'templates/README.md 不应将 MEMORY.yaml 积累描述为空映射 {}');
+  assert.ok(!sources.get('learning-system').includes('jupyer'), 'learning-system/SKILL.md 不应残留拼写错误 jupyer');
 
   const dailyStudy = fs.readFileSync(path.join(root, 'skills/roles/layered-practice/references/daily-study.md'), 'utf8');
   assert.ok(!dailyStudy.includes('题干 prompt'), 'daily-study.md 应使用字段名 q 而不是 prompt');

@@ -39,53 +39,17 @@ const ROOT = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
    Host 半装得进任何宿主，不进 npm 依赖）。真要引依赖，就得来改这张表——那正是「不经登记跨不过
    去」想要的效果。
 
-   `tasks` / `watch` / `export` 是施工口径（`briefs-wave2.md`）点名的后续落点（#73 后台任务、
-   #74 文件监听），按口径先登记；它们的目录还没落地，所以「扫到的域数」会小于这张表的条目数。
-   **除此之外的新域一律拒绝**：报错信息会告诉你去哪登记，而不是随便加个目录就能过。 */
+   新增架构域须先登记依赖规则，否则门禁会报告所在目录。 */
 const DOMAIN_RULES = {
   core:   { allow: [], builtin: false, package: false },  // 纯函数域：一个外部依赖都不许
   util:   { allow: [], builtin: true, package: false },   // 基础工具域：paths / yaml / math / fs-remove
-  data:   { allow: ['core', 'util'], builtin: true, package: false },  // Host 数据层与路由错误信封
-  routes: { allow: ['data', 'util'], builtin: true, package: false },  // 阅读端 HTTP 路由注册层
-  // host 是「工具能碰哪些学习数据」那一层的落点（域词表、越权 guard、域数据读法）：它读 data
-  // 与 util 的数据层及 core 的纯函数，自己**不**认识工具域与实验域——反过来 tools → host、lab → host
-  // 才是那两条边。放在 lib/ 下的二级目录，是因为它要能被两个域同时
-  // import 而不制造反向边；目录名 `host` 指的是「Host 数据层的守卫」，不是宿主适配层。
-  host:   { allow: ['core', 'util', 'data'], builtin: true, package: false },
-  // tools 是**组合根**：#68 的注册点 `registerStudyMate` 要逐个调用各子系统自己目录里的
-  // registerXxx，所以它必须 import 每个子系统（tools → tasks、tools → watch、tools → lab、
-  // tools → export）。方向**只有**这一条——子系统一律不许 import tools（任务域就是把
-  // `registerStudyTool` 当参数接过去的，正是为了不出现反向边，见 lib/tasks/tools.ts 文件头）。
-  // 往后每落地一个注册进注册点的子系统，这里加一个域名，别改成通配。
-  tools:  { allow: ['core', 'util', 'data', 'host', 'tasks', 'watch', 'lab', 'export', 'reach'], builtin: true, package: false },  // 原生工具（#68）+ 任务（#73）+ 监听（#74）+ 实验（#77）+ 导出（#82）+ 核验（#125）
-  tasks:  { allow: ['core', 'util', 'data'], builtin: true, package: false },  // 任务模型（#73）
-  // 实验域（#77）：判分三轨的第三轨。要 core（题型与必备字段）、data（作答数据的落点）、
-  // tasks（长命令走任务模型、可查可取消）。`node:child_process` 是它存在的理由，而它
-  // **不** import tools：guard 与 vault 在 `host` 域里（#77 搬过去的），所以 Web 路由那条
-  // 入口不需要借道工具域。
-  lab:    { allow: ['core', 'util', 'data', 'host', 'tasks'], builtin: true, package: false },
-  // 问答域（#79）：阅读端问答面板那条 HTTP 路由。只依赖纯函数域与 Host 数据层——
-  // 它**不** import 工具域（能力探测的本体在 `lib/core/model.ts`，见那里的文件头），
-  // 所以这里没有 tools 这条边；反过来说，往这个域里加 `tools` 就是加了一条反向边。
-  ask:    { allow: ['core', 'util', 'data'], builtin: true, package: false },
-  watch:  { allow: ['core', 'util', 'data'], builtin: true, package: false },  // 文件监听（#74）：只读工作区 + 一条 SSE 路由
-  // 导出（#82）：读 `data`/`util`（library / reference / assets / math / paths）与 `core`，登记任务类型要 `tasks`。
-  // **不许 import tools**（预登记的初值里有它）：工具域 import 导出域去注册 `studymate_export`，
-  // 反向再来一条就是域图成环——这条环由下面的环检测拦下，所以这里直接不写。
-  export: { allow: ['core', 'util', 'data', 'tasks'], builtin: true, package: false },
-  // 核验域（#125）：核「资源清单」里的链接能不能打开。要 core（纯函数：`cmpCodePoints`）、
-  // data（`workspace.ts` 的 DSH_HOME）与 host（工具 body 的 `DomainAccess` 类型）。它是唯一
-  // 会发网络请求的域（`node:net` / `node:tls`）——`builtin: true` 就是为它这条边的。
-  // **不 import tools**：`registerStudyTool` 由注册点注入，与实验域同一个姿势。
-  reach:  { allow: ['core', 'util', 'data', 'host'], builtin: true, package: false },
-  bin:    { allow: ['core', 'util', 'data', 'routes', 'tools', 'tasks', 'lab', 'watch', 'export', 'ask'], builtin: true, package: false },
-  client: { allow: [], builtin: false, package: false },  // 浏览器侧单文件：只与模块加载器打交道
-  // katex 域（#91）：**随包发的第三方 dist**（`lib/katex/**`：KaTeX 的 min.js / min.css /
-  // woff2 字体 / LICENSE、README），不是我们的源码——它没有 import、没有导出，唯一的读者是
-  // `lib/util/math.ts`（按路径读字节：投送给阅读端与搬进导出产物都走它）。
-  // 为什么也登记成域：`lib/` 下的一级目录就是域，**新增目录一律要在这张表里登记**；给第三方
-  // 字节开一个「反正扫不到东西所以不用登记」的例外，正是这条规矩最容易被绕开的口子。
-  // `allow: []` 是真话：dist 谁也不 import，我们的源码也不许 import 它（那不是模块）。
+  data:   { allow: ['core', 'util'], builtin: true, package: false },  // 本地工作区数据层与信封词表
+  // 导出域：读 `data`/`util`（library / reference / assets / math / paths）与 `core`，产出离线阅读包与 SVG 导图。
+  export: { allow: ['core', 'util', 'data'], builtin: true, package: false },
+  // CLI 与 Antigravity 插件构建入口
+  bin:    { allow: ['core', 'util', 'data', 'export'], builtin: true, package: false },
+  client: { allow: [], builtin: false, package: false },  // 浏览器侧单文件：离线阅读端本体
+  // katex 域：随包发的第三方 dist（`lib/katex/**`），唯一的读者是 `lib/util/math.ts`
   katex:  { allow: [], builtin: false, package: false },
 };
 
@@ -405,11 +369,11 @@ test('架构边界：真实 import 图无违规', () => {
 
 test('扫描不是空转：已知的域与跨域边都在图里', () => {
   const domains = new Set(GRAPH.modules.map(domainOf));
-  for (const domain of ['core', 'util', 'data', 'routes', 'host', 'tools', 'bin', 'client']) {
+  for (const domain of ['core', 'util', 'data', 'export', 'bin', 'client']) {
     assert.ok(domains.has(domain), `域 ${domain} 一个模块都没扫到：扫描器瞎了，还是它真的不见了？`);
   }
   const pairs = new Set(GRAPH.edges.map(edge => `${domainOf(edge.from)} → ${domainOf(edge.to)}`));
-  for (const pair of ['core → core', 'data → core', 'data → util', 'routes → data', 'host → data', 'tools → core', 'tools → host', 'bin → data', 'bin → routes', 'bin → tools']) {
+  for (const pair of ['core → core', 'data → core', 'data → util', 'export → core', 'export → util', 'export → data', 'bin → data', 'bin → util', 'bin → export']) {
     assert.ok(pairs.has(pair), `跨域边 ${pair} 没扫到：要么真的没了，要么扫描器漏了说明符`);
   }
   // 低水位线：只用来证明文件遍历没瞎，不是精确清单（精确清单就是扫描结果本身）
@@ -442,7 +406,7 @@ test('扫描器认得出三种语法，且不把字符串/注释里的示例当�
 });
 
 test('扫描器认得出模板套模板与带引号的正则（两个真实踩过的坑）', () => {
-  // `bin/openai/openai-skill-compat.mjs` 里就长这样：外层模板的洞里又有一个模板
+  // 外层模板的插值中嵌套了另一个模板。
   const nested = "const escaped = `${script.replace(/<[^>]+>/g, value => `'${value}'`)}`;\nimport x from './x.ts';";
   assert.deepEqual(importsOf(nested).specifiers, ['./x.ts']);
   // `lib/core/format.ts` 里就长这样：正则里带引号
@@ -489,12 +453,12 @@ function synthetic(modules, edges, extra = {}) {
 
 test('反证：越界的跨域 import 会被抓出来', () => {
   const graph = synthetic(
-    ['lib/core/a.ts', 'lib/tools/b.ts'],
-    [{ from: 'lib/core/a.ts', to: 'lib/tools/b.ts', specifier: '../tools/b.ts' }],
+    ['lib/core/a.ts', 'lib/data/b.ts'],
+    [{ from: 'lib/core/a.ts', to: 'lib/data/b.ts', specifier: '../data/b.ts' }],
   );
   const violations = checkArchitecture(graph).join('\n');
   assert.match(violations, /越界的跨域 import/);
-  assert.match(violations, /lib\/core\/a\.ts → lib\/tools\/b\.ts/);
+  assert.match(violations, /lib\/core\/a\.ts → lib\/data\/b\.ts/);
 });
 
 test('反证：未知的一级目录（新域）默认拒绝', () => {
@@ -544,7 +508,7 @@ test('反证：node:*、外部包、扫描根之外的源码、散落的 require
 
 test('反证：跨域读别人的数据文件也会被拦下', () => {
   const graph = synthetic(['lib/core/a.ts'], [], {
-    dataLoads: [{ from: 'lib/core/a.ts', domain: 'core', specifier: '../tools/挂件.json', kind: 'data', target: 'lib/tools/挂件.json' }],
+    dataLoads: [{ from: 'lib/core/a.ts', domain: 'core', specifier: '../data/挂件.json', kind: 'data', target: 'lib/data/挂件.json' }],
   });
   assert.match(checkArchitecture(graph).join('\n'), /跨域读了别的域的数据文件/);
 });

@@ -8,8 +8,8 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { buildAntigravityPlugin, installAntigravityBundle, installAntigravityTopSkill, prepareAntigravityTopSkills, replaceTargets, syncDirectoryInPlace, TOP_LEVEL_SKILLS } from '../../bin/antigravity/antigravity-plugin.mjs';
 import { AGENT_ROLES, AGENT_TOOLS, adaptAntigravitySkill, adaptAntigravityAgent } from '../../bin/antigravity/antigravity-skill-compat.mjs';
-import { installPayload } from '../../bin/studymate.mjs';
 import { readLibrary } from '../../lib/data/library.ts';
+import { locateWorkspace } from '../../lib/export/cli.ts';
 import { planExport } from '../../lib/export/plan.ts';
 import { resolveReact } from '../../lib/export/react.ts';
 import { parseYaml } from '../../lib/util/yaml.ts';
@@ -19,7 +19,7 @@ import { missingTemplateFiles } from './fixtures/templates.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const cli = path.join(root, 'bin/studymate.mjs');
-
+const retiredCommand = /studymate_|\bstudymate(?:\.mjs)?["']?\s+install\b|render_summary_map\.py/;
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'studymate-agy-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -149,6 +149,11 @@ test('导出的 Antigravity ZIP 是一份完整的插件：角色、技能、sch
     }
   };
   walk(plugin);
+  for (const name of shipped) {
+    if (/^docs\/adr\/\d{4}-[^/]+\.md$/.test(name.split(path.sep).join('/'))) continue;
+    assert.doesNotMatch(fs.readFileSync(path.join(plugin, name), 'utf8'),
+      retiredCommand, name);
+  }
   const offenders = shipped.filter(name => /\.py$/.test(name));
   assert.deepEqual(offenders, [], `插件里不该再有 Python 文件：${offenders.join('、')}`);
 });
@@ -417,7 +422,6 @@ test('installAntigravityTopSkill renders both top-level entry SKILL.md cleanly',
     'scripts/good-learning',
     'scripts/tests',
     'scripts/release',
-    'cordis.patch.yml',
     'GLOSSARY.md',
     'CONTRIBUTING.md',
     'AGENTS.md',
@@ -446,7 +450,8 @@ test('已构建 Antigravity 插件与双顶层入口无相对路径 404 断链�
     return out;
   };
 
-  const topSkillFiles = new Set(installed.skills.map(item => item.skillFile));
+  const topSkillFiles = new Set(walk(skillsDir, '.md'));
+  for (const item of installed.skills) assert.ok(topSkillFiles.has(item.skillFile), item.name);
   const mdFiles = [...walk(pluginDir, '.md'), ...topSkillFiles];
   const brokenLinks = [];
   const bareRepoPaths = [];
@@ -515,6 +520,7 @@ test('已构建 Antigravity 插件与双顶层入口无相对路径 404 断链�
 
   for (const file of mdFiles) {
     const raw = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
+    if (topSkillFiles.has(file)) assert.doesNotMatch(raw, retiredCommand, file);
     const kept = [];
     let fenceState = null;
     for (const line of raw.split('\n')) {
@@ -878,42 +884,27 @@ test('installAntigravityBundle rolls back pluginDir, archive, and first top skil
   assert.equal(fs.existsSync(path.join(skillsDir, 'liangsheng-tutor')), false);
 });
 
-test('installPayload respects LIANGSHENG_STUDY_WORKSPACE > STUDYMATE_WORKSPACE > LEARN_WORKSPACE priority and handoff templates stay aligned', t => {
+test('locateWorkspace respects LIANGSHENG_STUDY_WORKSPACE > STUDYMATE_WORKSPACE > LEARN_WORKSPACE priority and handoff templates stay aligned', t => {
   const directory = fixture(t);
-  const dshHome = path.join(directory, 'dsh-home');
   const wsLearn = path.join(directory, 'ws-learn');
   const wsStudymate = path.join(directory, 'ws-studymate');
   const wsLiangsheng = path.join(directory, 'ws-liangsheng');
-  fs.mkdirSync(dshHome, { recursive: true });
-  fs.mkdirSync(wsLearn, { recursive: true });
-  fs.mkdirSync(wsStudymate, { recursive: true });
-  fs.mkdirSync(wsLiangsheng, { recursive: true });
+  fs.mkdirSync(path.join(wsLearn, '.learning', 'subjects'), { recursive: true });
+  fs.mkdirSync(path.join(wsStudymate, '.learning', 'subjects'), { recursive: true });
+  fs.mkdirSync(path.join(wsLiangsheng, '.learning', 'subjects'), { recursive: true });
 
-  const prevEnv = {
-    LIANGSHENG_STUDY_WORKSPACE: process.env.LIANGSHENG_STUDY_WORKSPACE,
-    STUDYMATE_WORKSPACE: process.env.STUDYMATE_WORKSPACE,
-    LEARN_WORKSPACE: process.env.LEARN_WORKSPACE,
-  };
-  t.after(() => {
-    for (const [k, v] of Object.entries(prevEnv)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
-  });
-
-  process.env.LEARN_WORKSPACE = wsLearn;
-  delete process.env.STUDYMATE_WORKSPACE;
-  delete process.env.LIANGSHENG_STUDY_WORKSPACE;
-  const r1 = installPayload({ dshHome, profile: 'web', version: '2.0.4' });
-  assert.equal(r1.workspace, fs.realpathSync(wsLearn));
-
-  process.env.STUDYMATE_WORKSPACE = wsStudymate;
-  const r2 = installPayload({ dshHome, profile: 'web', version: '2.0.4' });
-  assert.equal(r2.workspace, fs.realpathSync(wsStudymate));
-
-  process.env.LIANGSHENG_STUDY_WORKSPACE = wsLiangsheng;
-  const r3 = installPayload({ dshHome, profile: 'web', version: '2.0.4' });
-  assert.equal(r3.workspace, fs.realpathSync(wsLiangsheng));
+  assert.equal(locateWorkspace({ env: { LEARN_WORKSPACE: wsLearn }, cwd: directory }), path.resolve(wsLearn));
+  assert.equal(
+    locateWorkspace({ env: { STUDYMATE_WORKSPACE: wsStudymate, LEARN_WORKSPACE: wsLearn }, cwd: directory }),
+    path.resolve(wsStudymate),
+  );
+  assert.equal(
+    locateWorkspace({
+      env: { LIANGSHENG_STUDY_WORKSPACE: wsLiangsheng, STUDYMATE_WORKSPACE: wsStudymate, LEARN_WORKSPACE: wsLearn },
+      cwd: directory,
+    }),
+    path.resolve(wsLiangsheng),
+  );
 
   // Cross-file parity between dispatch-*.md and *-handoff.md templates rendered in references/*.md
   const topPrepared = prepareAntigravityTopSkills({

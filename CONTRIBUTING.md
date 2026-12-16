@@ -20,25 +20,24 @@
 
 | 你要改 | 先读 |
 |---|---|
-| `skills/roles/**` 提示词与角色规格 | 该技能自己的 `SKILL.md`；课件规则归 `lesson-design`，题目归 `layered-practice` |
-| `lib/**` 引擎：纯函数域、数据域（`host/`）、工具域、任务域、监听域、问答域、实验域、导出域 | 该目录自己的文件头注释；[目标态规格](docs/设计/目标态规格.md) §3–§5 |
+| `skills/liangsheng/**` 与 `skills/roles/**` 提示词与角色规格 | 该技能自己的 `SKILL.md`；课件规则归 `lesson-design`，题目归 `layered-practice` |
+| `lib/**` 引擎：纯函数域（`core/`）、工具域（`util/`）、数据域（`data/`）、导出与导图域（`export/`） | 该目录自己的文件头注释；[工程约束](docs/规范/工程约束.md) §二–§三；[ADR-0019](docs/adr/0019-退役DSH与OpenAI适配聚焦Antigravity.md) |
 | `templates/**` 工作区数据骨架 | [工程约束](docs/规范/工程约束.md) §二；[骨架说明](templates/README.md) |
 | `schemas/*.json` | 该 schema 本身；[文件归属](docs/规范/文件归属.md) |
-| `bin/**/*.mjs`、`bin/dsh-plugin.ts` 安装器、插件构建与 DSH 插件入口 | [安装说明](docs/使用/安装.md)；[Codex 与 ChatGPT](docs/使用/Codex与ChatGPT.md) |
-| `skills/platforms/openai/**` 插件源 | [Codex 与 ChatGPT](docs/使用/Codex与ChatGPT.md) |
+| `bin/**/*.mjs`、`skills/platforms/antigravity/**` 本地 CLI 与 Antigravity 插件构建 | [安装说明](docs/使用/安装.md)；[Antigravity 使用说明](docs/使用/Antigravity.md) |
 | 课件内容文件 | [课件内容格式](docs/规范/课件内容格式.md) |
-| `lib/client.js` 的阅读端呈现（页面、样式、问答面板的观感与交互） | [阅读端呈现](docs/规范/阅读端呈现.md)：四个面「看起来对不对」的判据；形状归 [目标态规格](docs/设计/目标态规格.md) §4，三栏让位归 [ADR-0011](docs/adr/0011-阅读端三栏让位顺序.md) |
+| `lib/client.js` 的离线阅读端呈现（页面、样式、试卷留白模式与交互） | [阅读端呈现](docs/规范/阅读端呈现.md)：四个面「看起来对不对」的判据；形状归 [目标态规格](docs/设计/目标态规格.md) §4，三栏让位归 [ADR-0011](docs/adr/0011-阅读端三栏让位顺序.md) |
 | `docs/**`、`README.md` | 该文件已有的口径；新规则遵循「一处定义，别处只给指针」 |
 
-提示词、`schemas/` 与数据骨架会**同时**流进 DSH 预设与两个无头宿主插件（插件由 `npm run build:plugin` / `npm run build:antigravity` 从这些源转换而来），改完别只验 DSH 一侧。无头宿主没有引擎脚本也没有原生工具：那边只有技能 + schema + 数据骨架 + 一条导出 CLI（`npx -y @yunmiao/studymate export`）。
+提示词、`schemas/` 与数据骨架会由 `npm run build:antigravity`（或 `node bin/studymate.mjs build-antigravity --install`）转换打包为 Google Antigravity 插件与双顶层全局技能；离线网页与 SVG 复盘导图由本地 CLI `node bin/studymate.mjs export` 与 `summary-map` 生成（DSH 运行时与 OpenAI/Codex 插件适配已随 [ADR-0019](docs/adr/0019-退役DSH与OpenAI适配聚焦Antigravity.md) 退役）。
 
 ## 本地验证
 
 ```bash
-npm test    # 与 CI 同一条
+npm test    # 与 CI 同一条（类型检查 + Antigravity 打包回归 + 核心功能/导出测试 + 静态契约检查）
 ```
 
-单跑某一层、要真实浏览器或真实 DSH 的入口、各命令的前置，都写在[测试说明](scripts/tests/README.md)。
+单跑某一层（如 `npm run test:antigravity`、`npm run test:static`、`npm run test:browser`、`npm run test:release`）与各命令的前置，都写在[测试说明](scripts/tests/README.md)。
 
 Node 的版本要求看 `package.json` 的 `engines` 与 CI 实际使用的版本，这里不重抄数字。**没有 Python 了**：引擎随包发 TypeScript，`node` 直接跑 `.ts`（`scripts/tests/README.md` 是各命令前置的唯一出处）。
 ## 提交 PR
@@ -74,7 +73,7 @@ refactor(大纲)!: 删掉节点「过关标准」字段，判分锚下移到 obj
 
 - `workspace/`：你自己的学习数据（已 gitignore）
 - `dist/`：插件构建产物（已 gitignore）
-- `~/.dsh/` 下的安装副本：那是产物，改源不改编产物
+- `~/.gemini/config/` 下的安装副本：那是构建产物，改源码仓不手改安装副本
 - 任何**生成产物**：导出的静态页面、科目里的 `*.html`、科目组件副本。仓库里不入库示例工作区（[ADR-0009](docs/adr/0009-示例与生成产物不再入库.md)），测试用的科目现造现弃。
 
 ## 测试数据现造现弃

@@ -50,7 +50,7 @@ const HISTORICAL = new Set([
 
 /** 检查范围：面向使用者的入口文档与全部 `docs/**`（历史文档除外，见上）。 */
 function documents() {
-  const found = ['README.md', 'README.en.md', 'CONTRIBUTING.md', 'AGENTS.md'];
+  const found = ['README.md', 'README.en.md', 'CONTRIBUTING.md', 'AGENTS.md', 'scripts/tests/README.md', 'lib/katex/README.md'];
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
@@ -206,7 +206,7 @@ test('lib/**、bin/** 注释里的仓库路径都真实存在', () => {
 
 test('检查自身不空转：范围里确实有文档，且真的抓到过引用', () => {
   const files = documents();
-  assert.ok(files.includes('README.md'));
+  for (const name of ['README.md', 'scripts/tests/README.md', 'lib/katex/README.md']) assert.ok(files.includes(name), name);
   assert.ok(files.filter(name => name.startsWith('docs/使用/')).length >= 3, 'docs/使用/ 下的文档要在范围里');
   let links = 0;
   for (const docFile of files) {
@@ -216,12 +216,13 @@ test('检查自身不空转：范围里确实有文档，且真的抓到过引�
   assert.ok(links > 20, `只扫到 ${links} 条相对链接，检查可能已经失效`);
 });
 
-test('检查自身不空转：源码注释里的路径引用真的被扫到了', () => {
+test('检查自身不空转：源码注释里的路径引用真的被扫到了', t => {
   const files = sourceFiles();
   assert.ok(files.includes('lib/client.js'), '阅读端本体要在扫描范围里');
-  assert.ok(files.length >= 60, `只扫到 ${files.length} 份源码，范围可疑`);
+  assert.ok(files.length >= 30, `只扫到 ${files.length} 份源码，范围可疑`);
   const references = files.flatMap(commentPathReferences);
-  assert.ok(references.length >= 30, `注释里只扫到 ${references.length} 条仓库路径引用，判据可能已经失效`);
+  t.diagnostic(`注释路径引用 ${references.length} 条`);
+  assert.ok(references.length >= 60, `注释里只扫到 ${references.length} 条仓库路径引用，判据可能已经失效`);
   // 反证：同一段文字放在**代码**里就不该被当成引用（区间判据不是恒真）
   const inCode = 'const 说明 = `lib/不存在的文件.ts`;\n';
   const { comments } = maskSource(inCode);
@@ -234,6 +235,7 @@ test('skills/roles/** 与 skills/liangsheng/** 里的相对链接真实存在，
   const brokenLinks = [];
   const staleRefs = [];
   const RETIRED = [
+    'render_summary_map.py',
     'render_study_pdf.py',
     'compile_study_pdf.py',
     'scripts/good-learning/summary-map.json',
@@ -257,4 +259,52 @@ test('skills/roles/** 与 skills/liangsheng/** 里的相对链接真实存在，
   }
   assert.deepEqual(brokenLinks, [], `技能/Antigravity 文档里的相对链接指向不存在的文件：\n${brokenLinks.join('\n')}`);
   assert.deepEqual(staleRefs, [], `技能/Antigravity 文档仍含已退役脚本或错误路径：\n${staleRefs.join('\n')}`);
+});
+
+test('现行文档只列有效命令，区分教学引擎与 npm 版本', () => {
+  for (const file of documents()) {
+    if (/^docs\/adr\/\d{4}-[^/]+\.md$/.test(file)) continue;
+    const text = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    assert.doesNotMatch(text, /studymate_|\bstudymate(?:\.mjs)?["']?\s+install\b|render_summary_map\.py/, file);
+  }
+  for (const file of ['docs/规范/工程约束.md', 'docs/使用/安装.md', 'docs/使用/Antigravity.md', 'README.md', 'README.en.md', 'scripts/tests/README.md']) {
+    const text = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    for (const cli of ['build-antigravity', 'export', 'summary-map', 'sanitize-svg', 'handoff-check', 'handoff-apply']) {
+      assert.ok(text.includes(cli), file + ' 缺 ' + cli);
+    }
+  }
+  const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  for (const file of ['README.md', 'README.en.md', 'docs/使用/Antigravity.md']) {
+    const text = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    assert.ok(text.includes(version) && text.includes('v3.1'), file);
+    assert.match(text, /切片|slice/i, file);
+    assert.doesNotMatch(text, /v2\.0(?!\.)|[6六]\s*关|6-step/i, file);
+  }
+});
+
+test('离线阅读只提供即时反馈，课件外链使用完整地址与新窗口', () => {
+  const reader = fs.readFileSync(path.join(ROOT, 'docs/规范/阅读端呈现.md'), 'utf8');
+  assert.match(reader, /当前屏幕.*即时交互反馈.*不直接写磁盘/);
+  assert.match(reader, /Antigravity 授课窗.*交接.*归档入账/);
+  assert.doesNotMatch(reader, /做题与提问的那一栏|问答」tab 里嵌|刷新页面回到最近那段|来自 `attempts\/` 的那一句/);
+  const format = fs.readFileSync(path.join(ROOT, 'docs/规范/课件内容格式.md'), 'utf8');
+  assert.match(format, /外链.*完整的 `http:\/\/` 或 `https:\/\/` 地址.*新窗口/);
+  assert.match(format, /target="_blank" rel="noopener"/);
+  assert.doesNotMatch(format, /外链不加|统一成裸链接|作答写 `attempts\/`/);
+});
+
+test('规范指针、坏科目隔离开关与入口工作区判定口径一致', () => {
+  const handoffSpec = fs.readFileSync(path.join(ROOT, 'docs/规范/Agent交接协议.md'), 'utf8');
+  assert.match(handoffSpec, /lib\/core\/validate\.ts.*validateHandoff/);
+  assert.match(handoffSpec, /handoffs\/\*\.md.*lib\/data\/handoff\.ts/);
+
+  const readerSpec = fs.readFileSync(path.join(ROOT, 'docs/规范/阅读端呈现.md'), 'utf8');
+  assert.match(readerSpec, /readLibrary\(\{\s*isolateBrokenSubjects:\s*true\s*\}\).*数据层/);
+  assert.match(readerSpec, /默认离线 `export`.*严格全量校验/);
+
+  for (const file of ['docs/使用/Antigravity.md', 'docs/使用/安装.md', 'README.md', 'README.en.md']) {
+    const text = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    assert.match(text, /cwd/, `${file} 应在工作区定位优先级中明示 cwd`);
+    assert.match(text, /\.learning\/subjects\//, `${file} 应将工作区判定条件精确为 .learning/subjects/`);
+  }
 });

@@ -20,7 +20,6 @@ if (!originalEmit.__studymateStripWarningFiltered) {
   process.emit = filteredEmit;
 }
 
-const plugin = new URL('../dsh-plugin.ts', import.meta.url).href;
 const library = new URL('../../lib/', import.meta.url).href;
 
 registerHooks({
@@ -31,7 +30,7 @@ registerHooks({
     file.hash = '';
     const ownLibrary = file.href.startsWith(library)
       && !file.href.slice(library.length).split('/').includes('node_modules');
-    if (!file.pathname.endsWith('.ts') || (file.href !== plugin && !ownLibrary)) {
+    if (!file.pathname.endsWith('.ts') || !ownLibrary) {
       return nextLoad(url, context);
     }
     // 保留默认加载器的文件读取与模块 URL，只把本包 TS 作为擦除后的 ESM 交给 Node。

@@ -1,7 +1,7 @@
 /* ─────────────────────────────────────────────────────────────────────────
    凉笙学习（StudyMate 融合版）· 每日复盘 SVG 思维导图生成器
 
-   1:1 移植自 `scripts/good-learning/render_summary_map.py` 的矢量导图渲染器，
+   原生 TypeScript 矢量导图渲染器（替代已退役的 Python 导图脚本），
    数据结构兼容 `scripts/good-learning/summary-map.json`；
    零外部运行时依赖（仅用 `node:fs` 与 `node:path`），在无 Python 环境下即可直接生成
    2048×1180 的高清可编辑 `.svg` 复盘导图。

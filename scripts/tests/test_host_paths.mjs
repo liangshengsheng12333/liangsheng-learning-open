@@ -120,8 +120,8 @@ test('isWithinReal：软链指到边界之外就判越界，指在边界之内�
   assert.equal(isWithinReal(realInside, path.join(outside, '秘密.txt')), false);
 });
 
-test('判据不空转：四个调用点都真的走这一份，谁也没再长出一份私有副本', () => {
-  const callers = ['lib/data/reference.ts', 'lib/data/assets.ts', 'lib/export/run.ts', 'lib/lab/sandbox.ts'];
+test('判据不空转：三个调用点都真的走这一份，谁也没再长出一份私有副本', () => {
+  const callers = ['lib/data/reference.ts', 'lib/data/assets.ts', 'lib/export/run.ts'];
   for (const file of callers) {
     const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
     assert.match(source, /from '\.\.\/util\/paths\.ts'/, `${file} 没从 lib/util/paths.ts 取判据`);

@@ -19,14 +19,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
+import os from 'node:os';
 import { createHash } from 'node:crypto';
 
+import { locateWorkspace } from '../../lib/export/cli.ts';
 import { runExport, resolveOutDir, writeUnder, ExportCancelledError } from '../../lib/export/run.ts';
 import { planExport, clientSourceFile, snapshotHasMath } from '../../lib/export/plan.ts';
 import { resolveReact, ReactMissingError, reactCandidates } from '../../lib/export/react.ts';
 import { readExportDir, checkExport } from '../../lib/export/guard.ts';
-import { assetProductPath, indexHtml, splitVendor } from '../../lib/export/page.ts';
-import { KATEX_VERSION, MATH_JS, katexDistDir } from '../../lib/util/math.ts';
+import { assetProductPath, dataScript, hostScript, indexHtml, splitVendor } from '../../lib/export/page.ts';
+import { KATEX_VERSION, MATH_JS, hasMathInProse, katexDistDir } from '../../lib/util/math.ts';
 import { tempDir } from './fixtures/tools.mjs';
 import { writeExportWorkspace, addSecondSubject, fakeReactRoot, lessonMarkdown, poolJson } from './fixtures/export_workspace.mjs';
 
@@ -201,6 +204,72 @@ test('公式只出现在题库字段里：资源照带（宁可多带，不许�
   assert.match(html, /vendor\/katex\.production\.js/);
 });
 
+test('hasMathInProse：嵌套语言围栏不翻转状态，未闭合围栏回灌 kept（宁可多带不可少带）', () => {
+  const nestedFence = [
+    '```markdown',
+    '```python',
+    'print(1)',
+    '```',
+    '',
+    '围栏外的公式：$x + y = 1$',
+  ].join('\n');
+  assert.equal(hasMathInProse(nestedFence), true, '```markdown 内的 ```python 不应关闭围栏并吞掉后续正文');
+  assert.equal(snapshotHasMath({ lesson_md: nestedFence }), true);
+
+  const unclosedFence = [
+    '```sh',
+    'echo $a + b$',
+  ].join('\n');
+  assert.equal(hasMathInProse(unclosedFence), true, '未闭合围栏内容回灌 kept，满足宁可多带不可少带');
+});
+
+test('离线 host.js 全部错误响应统一为标准信封 { ok: false, error: { code, message } }', async () => {
+  function bootHost(exportData) {
+    const win = { __STUDYMATE_EXPORT__: exportData };
+    const sandbox = {
+      window: win,
+      Response,
+      URLSearchParams,
+      HTMLImageElement: { prototype: {} },
+    };
+    vm.runInNewContext(hostScript(false), sandbox);
+    return win.fetch;
+  }
+
+  const fetchNoLib = bootHost({});
+  const res500 = await fetchNoLib('/api/studymate/library');
+  assert.equal(res500.status, 500);
+  const body500 = await res500.json();
+  assert.equal(body500.ok, false);
+  assert.equal(body500.error.code, 'internal');
+  assert.ok(body500.error.message.length > 0);
+  assert.equal(body500.message, undefined);
+
+  const fetchOffline = bootHost({ library: { subjects: [] }, reference: { demo: { 'a.md': 'hi' } } });
+  assert.equal((await fetchOffline('/api/studymate/library')).status, 200);
+  const head = await fetchOffline('/api/studymate/library', { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+  const cases = [
+    ['/api/studymate/library', { method: 'POST' }, 405, 'read-only'],
+    ['/api/studymate/attempts', { method: 'POST' }, 403, 'read-only'],
+    ['/api/studymate/reference', { method: 'POST' }, 403, 'read-only'],
+    ['/api/studymate/reference?subject=demo&path=missing.md', { method: 'GET' }, 404, 'not-found'],
+    ['/api/studymate/lab/run', { method: 'POST' }, 404, 'not-found'],
+  ];
+  for (const [url, init, status, code] of cases) {
+    const res = await fetchOffline(url, init);
+    assert.equal(res.status, status, url);
+    const body = await res.json();
+    assert.equal(body.ok, false, url);
+    assert.equal(body.error.code, code, url);
+    assert.equal(typeof body.error.message, 'string', url);
+    assert.ok(body.error.message.length > 0, url);
+    if (code === 'read-only') assert.match(body.error.message, /Antigravity/);
+    assert.equal(body.message, undefined, `${url} 不应使用顶层旧 message 字段`);
+  }
+});
+
 test('正文里的美元号写在代码围栏里：不算数学式，不带公式资源（#96）', async (t) => {
   const root = tempDir(t, 'studymate-export-codedollar-');
   const workspace = path.join(root, '学习资料');
@@ -272,7 +341,9 @@ test('data.js 装的是整份快照：科目、正文、题库、参考资料都
   const { workspace, react } = fixture(t);
   const outcome = await runExport({ workspace, react });
   const text = fs.readFileSync(path.join(outcome.out, 'data.js'), 'utf8');
-  const payload = JSON.parse(text.slice(text.indexOf('window.__STUDYMATE_EXPORT__ = ') + 'window.__STUDYMATE_EXPORT__ = '.length).replace(/;\s*$/, ''));
+  const window = {};
+  vm.runInNewContext(text, { window });
+  const payload = window.__STUDYMATE_EXPORT__;
   assert.equal(payload.library.subjects.length, 2);
   const demo = payload.library.subjects.find((subject) => subject.slug === 'demo');
   assert.ok(demo.nodes[0].lesson_md.includes('$$'), '正文（含公式）原样进快照');
@@ -344,8 +415,7 @@ test('React 解析：显式根命中；一个候选都没有时给一句能照�
   const { root } = fixture(t);
   const empty = path.join(root, '空的');
   fs.mkdirSync(empty, { recursive: true });
-  // DSH_HOME 也指到一个没有 profile 的空目录：这台机器上 ~/.dsh 里真的装着 react，
-  // 不隔离的话「找不到」这条路径永远测不到。
+  // 旧环境变量不再添加 React 来源。
   const emptyHome = path.join(root, '空 home');
   fs.mkdirSync(emptyHome, { recursive: true });
   assert.throws(
@@ -430,4 +500,109 @@ test('仅 reference/*.md 含公式（如 ERROR_BOOK.md 的 $\\square$）时同�
   assert.ok(after.includes('assets/katex/katex.min.css'), '必须同时附带 KaTeX CSS');
   const html = plan.products.find((product) => product.path === 'index.html').text;
   assert.match(html, /vendor\/katex\.production\.js/);
+});
+
+const linkDir = (source, dest) => fs.symlinkSync(source, dest, process.platform === 'win32' ? 'junction' : 'dir');
+
+test('输出根、未创建目录的祖先和已有子目录均不得经联接跳转；允许系统级上层软链祖先', t => {
+  const { workspace, root } = fixture(t);
+  const alias = path.join(root, 'alias');
+  linkDir(path.join(workspace, '.learning'), alias);
+  for (const out of [alias, path.join(alias, 'missing', 'child')]) {
+    assert.throws(() => resolveOutDir(workspace, out), /EXPORT_OUT/);
+    assert.throws(() => writeUnder(out, 'test.txt', 'bad'), /EXPORT_ESCAPE/);
+  }
+  // 模拟 macOS /var -> /private/var：工作区与输出根位于同一系统软链祖先之下时应解真身并放行
+  const sysAlias = path.join(root, 'sys-root');
+  linkDir(root, sysAlias);
+  const viaAliasWs = path.join(sysAlias, '学习资料');
+  assert.equal(resolveOutDir(viaAliasWs), path.join(workspace, 'export'));
+  assert.equal(resolveOutDir(viaAliasWs, path.join(sysAlias, 'custom-export')), path.join(root, 'custom-export'));
+  const out = resolveOutDir(workspace);
+  fs.mkdirSync(out);
+  linkDir(root, path.join(out, 'assets'));
+  assert.throws(() => writeUnder(out, 'assets/new/test.txt', 'bad'), /EXPORT_ESCAPE/);
+  assert.equal(fs.existsSync(path.join(root, 'new')), false);
+  assert.equal(fs.existsSync(path.join(alias, 'missing')), false);
+  linkDir(root, path.join(out, 'index.html'));
+  assert.throws(() => writeUnder(out, 'index.html', 'bad'), /EXPORT_ESCAPE/);
+});
+
+test('原子替换不改写硬链接源，改名失败不遗留临时文件', t => {
+  const { root } = fixture(t);
+  const original = path.join(root, 'original');
+  const out = path.join(root, 'out');
+  fs.mkdirSync(out);
+  fs.writeFileSync(original, 'old');
+  fs.linkSync(original, path.join(out, 'file'));
+  writeUnder(out, 'file', 'new');
+  assert.equal(fs.readFileSync(original, 'utf8'), 'old');
+  t.mock.method(fs, 'renameSync', () => { throw new Error('rename failed'); });
+  assert.throws(() => writeUnder(out, 'file', 'bad'), /rename failed/);
+  assert.deepEqual(fs.readdirSync(out), ['file']);
+  assert.equal(fs.readFileSync(path.join(out, 'file'), 'utf8'), 'new');
+});
+
+test('拒绝缺失、非法或冒用其他科目目录的 slug', t => {
+  const { workspace, react } = fixture(t);
+  const file = path.join(workspace, '.learning/subjects/demo/subject.yaml');
+  for (const value of ['name: 缺失', 'slug: "../other"', 'slug: other']) {
+    fs.writeFileSync(file, value);
+    assert.throws(() => planExport({ workspace, react }), /slug/);
+  }
+});
+
+test('素材根和嵌套素材联接越界立即终止', t => {
+  const { root, workspace, react } = fixture(t);
+  const assets = path.join(workspace, '.learning/subjects/demo/assets');
+  const external = path.join(root, 'external');
+  fs.mkdirSync(external);
+  fs.writeFileSync(path.join(external, 'secret.txt'), 'private');
+  linkDir(external, path.join(assets, 'linked'));
+  assert.throws(() => planExport({ workspace, react }), /assets/);
+  fs.renameSync(assets, assets + '-saved');
+  linkDir(external, assets);
+  assert.throws(() => planExport({ workspace, react }), /assets/);
+});
+
+test('离线快照中的标签、注释、分隔符和反斜杠安全往返', () => {
+  const literal = '</script><!--\u2028\u2029\\u003c';
+  const script = dataScript({ library: { literal }, reference: {}, meta: {} });
+  assert.doesNotMatch(script, /<\/script|<!--|\u2028|\u2029/i);
+  const window = {};
+  vm.runInNewContext(script, { window });
+  assert.equal(window.__STUDYMATE_EXPORT__.library.literal, literal);
+});
+
+test('定位按显式路径、环境变量、当前目录、默认库排序，旧配置和 profile 不参与', t => {
+  const { workspace, root } = fixture(t);
+  const alt = path.join(root, 'alt');
+  fs.mkdirSync(path.join(alt, '.learning/subjects'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'studymate-config.yaml'), 'workspace: ' + JSON.stringify(alt));
+  fs.mkdirSync(path.join(root, 'profiles', 'demo'), { recursive: true });
+  const env = { DSH_HOME: root };
+  assert.equal(locateWorkspace({ env, cwd: workspace }), workspace);
+  env.STUDYMATE_WORKSPACE = alt;
+  assert.equal(locateWorkspace({ env, cwd: workspace }), alt);
+  assert.equal(locateWorkspace({ env, workspace }), workspace);
+  assert.ok(reactCandidates({ env, probeGlobal: false }).every(item => !item.root.includes('profiles')));
+  delete env.STUDYMATE_WORKSPACE;
+  const home = path.join(root, 'StudyMate');
+  t.mock.method(os, 'homedir', () => root);
+  t.mock.method(fs, 'statSync', file => ({ isDirectory: () => file === path.join(home, '.learning/subjects') }));
+  assert.equal(locateWorkspace({ env, cwd: root }), home);
+});
+
+test('计划生成后素材目录被替换为外部联接，读盘前仍会阻止', async t => {
+  const { workspace, react, root } = fixture(t);
+  const assets = path.join(workspace, '.learning/subjects/demo/assets');
+  const outside = path.join(root, 'outside');
+  let swapped = false;
+  await assert.rejects(runExport({ workspace, react, onArtifact() {
+    if (swapped) return;
+    swapped = true;
+    fs.renameSync(assets, outside);
+    linkDir(outside, assets);
+  } }), /EXPORT_ESCAPE.*assets/);
+  assert.equal(fs.existsSync(path.join(workspace, 'export/assets/demo/assets/img/pool/dot.png')), false);
 });

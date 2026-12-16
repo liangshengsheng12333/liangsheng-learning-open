@@ -12,7 +12,7 @@
        `lib/export/react.ts`）。找不到时给的是同一句可操作的话。
 
    `file://` 这条路径不是可选项：ADR-0005 明说「`file://` 打开仍然可用，但不再是主路径」，
-   非 DSH 宿主的学生拿到的就是这个目录。
+   学生拿到的就是这个离线目录。
    ──────────────────────────────────────────────────────────────────────────────── */
 
 import fs from 'node:fs';
@@ -226,8 +226,24 @@ try {
   /* 科目页 → 课件页：公式、图片、代码块、题目 */
   await session.scene('export-lesson', async (ctx) => {
     await ctx.navigate(entry, { settle: 1500 });
+    // 离线壳在 fetch 内直接应答，CDP 的网络日志看不到这些请求。
+    await ctx.evaluate(`(() => {
+      const fetchData = window.fetch.bind(window);
+      window.readerCalls = [];
+      window.fetch = (input, init) => {
+        window.readerCalls.push({ url: String(input.url || input), method: init?.method || input.method || 'GET' });
+        return fetchData(input, init);
+      };
+    })()`);
     await ctx.evaluate(`document.querySelectorAll('[data-proto="nav-subject"]')[0].click()`);
     await ctx.sleep(400);
+    const refs = await ctx.evaluate(`(() => ({
+      hint: document.querySelector('[data-proto="reference-readonly"]')?.textContent,
+      readable: !!document.querySelector('.smb-refitem__open:not([disabled])'),
+      writable: !!document.querySelector('.smb-addform') || /加一份|保存到 reference/.test(document.body.innerText),
+    }))()`);
+    check('已有资料可打开，离线只读提示指向 Antigravity 授课窗，隐藏添加入口',
+      refs.readable && !refs.writable && /只读.*Antigravity.*授课窗/.test(refs.hint), JSON.stringify(refs));
     await ctx.evaluate(`document.querySelectorAll('[data-proto="open-node"]')[0].click()`);
     await ctx.sleep(600);
     // 右栏默认收起（规格 §4.1）：题目在右栏里，点开它才会渲染
@@ -297,8 +313,9 @@ try {
       const options = Array.from(document.querySelectorAll('[data-proto="option"]'));
       const why = document.querySelector('.smb-why');
       return {
+        hostButton: !!document.querySelector('[data-proto="lab-run-button"], [data-proto="toggle-ask"], [data-proto="tab-ask"]'),
         states: options.map((el) => el.dataset.state),
-        why: why && why.textContent.trim().slice(0, 60),
+        why: why && why.textContent.trim(),
         right: why && why.dataset.right,
       };
     })()`);
@@ -306,6 +323,23 @@ try {
       answered.states[0] === 'right' && answered.states[1] === null, JSON.stringify(answered.states));
     check('解析跟着出来', answered.right === 'true' && String(answered.why).includes('变量是名字'),
       JSON.stringify(answered));
+    check('离线作答显示本页判分，不承诺写入', !answered.hostButton && /仅本页判分/.test(answered.why), JSON.stringify(answered));
+    await ctx.evaluate(`document.querySelector('[data-proto="tab-ask-guide"]').click()`);
+    await ctx.sleep(300);
+    const guide = await ctx.evaluate(`(() => ({
+      hint: document.querySelector('[data-proto="ask-guide"]')?.textContent,
+      actions: ['toggle-ask', 'tab-ask', 'qa-chip', 'qa-new', 'qa-history', 'lab-run-button']
+        .filter(name => document.querySelector('[data-proto="' + name + '"]')),
+      calls: window.readerCalls,
+    }))()`);
+    check('离线提问指引指向学习窗口，不提供宿主写入按钮',
+      /Antigravity.*学习窗口/.test(guide.hint) && !guide.actions.length, JSON.stringify(guide));
+    check('正常离线阅读与判分不请求写入、会话、实验或任务接口',
+      guide.calls.every(({ url, method }) => method === 'GET' && !/studymate\/(qa|lab-run|tasks|attempts)\b/.test(url)),
+      JSON.stringify(guide.calls));
+    await ctx.evaluate(`document.querySelector('[data-proto="tab-quiz"]').click()`);
+    await ctx.sleep(300);
+    check('回到题目后保留本次判分', await ctx.evaluate(`document.querySelector('.smb-why')?.dataset.right === 'true'`));
     // #96 的「数学课照旧」那一侧：资源按需取，而这里真的取到了（样式表 + 字体，全在产物里）
     const asked = ctx.requests.map((request) => request.url);
     check('公式资源是阅读端按需从产物里取的（样式表 + woff2 字体都在请求日志里）',
@@ -369,13 +403,16 @@ try {
       const attemptsBody = await attempts.json();
       return {
         attemptsStatus: attempts.status,
-        attemptsMessage: attemptsBody.message,
+        attemptsOk: attemptsBody.ok,
+        attemptsCode: attemptsBody.error && attemptsBody.error.code,
+        attemptsMessage: attemptsBody.error && attemptsBody.error.message,
         eventSource: typeof window.EventSource === 'function' ? window.EventSource.name : null,
         readyState: (new window.EventSource('/api/studymate/events')).readyState,
       };
     })()`);
     check('作答写请求明确回 403 并说清去哪写（离线页面不假装落盘）',
-      seen.attemptsStatus === 403 && /回 DSH 的阅读端里写/.test(String(seen.attemptsMessage)),
+      seen.attemptsStatus === 403 && seen.attemptsOk === false && seen.attemptsCode === 'read-only'
+        && /Antigravity/.test(String(seen.attemptsMessage)),
       JSON.stringify(seen));
     check('推送流用静默替身：不连 /api/studymate/events（file:// 下连不上，控制台会脏）',
       seen.eventSource === 'SilentEventSource' && seen.readyState === 0, JSON.stringify(seen));
@@ -395,19 +432,32 @@ try {
       });
       const writePayload = await write.json();
       const missing = await fetch('/api/studymate/reference?subject=demo&path=' + encodeURIComponent('没有这份.md'));
+      const missingBody = await missing.json();
       const library = await (await fetch('/api/studymate/library')).json();
+      const denied = await fetch('/api/studymate/library', { method: 'POST' });
+      const deniedBody = await denied.json();
       return {
         readOk: response.ok, text: (payload.text || '').slice(0, 20),
-        writeStatus: write.status, writeMessage: writePayload.message,
-        missingStatus: missing.status,
+        writeStatus: write.status, writeOk: writePayload.ok,
+        writeCode: writePayload.error && writePayload.error.code,
+        writeMessage: writePayload.error && writePayload.error.message,
+        missingStatus: missing.status, missingBody,
+        deniedStatus: denied.status, deniedBody,
         librarySubjects: (library.subjects || []).map((subject) => subject.slug),
       };
     })()`);
     check('参考资料读得到（内联在 data.js 里）', seen.readOk && String(seen.text).includes('参考资料'),
       JSON.stringify(seen));
-    check('写资料明确回 403 并说清去哪写', seen.writeStatus === 403 && /回 DSH 的阅读端里写/.test(String(seen.writeMessage)),
+    check('写资料明确回 403 并说清去哪写',
+      seen.writeStatus === 403 && seen.writeOk === false && seen.writeCode === 'read-only'
+        && /Antigravity/.test(String(seen.writeMessage)),
       JSON.stringify(seen));
-    check('没内联的资料回 404（不假装有）', seen.missingStatus === 404, String(seen.missingStatus));
+    check('没内联的资料回 404 和 not-found 错误信封',
+      seen.missingStatus === 404 && seen.missingBody.ok === false
+        && seen.missingBody.error?.code === 'not-found' && !!seen.missingBody.error.message, JSON.stringify(seen));
+    check('library 非 GET 回 405 和 read-only 错误信封',
+      seen.deniedStatus === 405 && seen.deniedBody.ok === false
+        && seen.deniedBody.error?.code === 'read-only' && !!seen.deniedBody.error.message, JSON.stringify(seen));
     check('library 那条接口由页面就地作答', JSON.stringify(seen.librarySubjects) === JSON.stringify(['demo', 'extra']),
       JSON.stringify(seen.librarySubjects));
     return seen;
@@ -434,6 +484,14 @@ try {
     check('.svg 导图可在 reference/ 中点击并在浏览器真实加载出画面',
       !!svgCheck && svgCheck.src.startsWith('data:image/svg+xml') && svgCheck.complete && svgCheck.naturalWidth >= 1000,
       JSON.stringify(svgCheck));
+
+    await ctx.evaluate(`document.querySelector('.smb-reader__svg img').click()`);
+    await ctx.sleep(250);
+    check('灯箱打开后焦点在关闭按钮', await ctx.evaluate(`document.activeElement.matches('[data-proto="svg-close"]')`));
+    await ctx.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await ctx.sleep(250);
+    check('Escape 关闭灯箱并还原预览图焦点', await ctx.evaluate(`!document.querySelector('.smb-svgmodal')
+      && document.activeElement === document.querySelector('.smb-reader__svg img')`));
 
     // 2) 点开 PLAN.md 与 错题本.md，确认走 Markdown 解析排版（非 <pre> 纯文本，且含标题/表格/公式/折叠块转化）
     await ctx.evaluate(`(() => {
@@ -632,6 +690,7 @@ try {
         && printMediaMetrics.wsDisplay !== 'missing'
         && printMediaMetrics.akDisplay !== 'none'
         && printMediaMetrics.akDisplay !== 'missing'
+        && ['none', 'absent'].includes(printMediaMetrics.drawerDisplay)
         && printMediaMetrics.bodyBg === 'rgb(255, 255, 255)'
         && printMediaMetrics.rootBg === 'rgb(255, 255, 255)'
         && printMediaMetrics.rootColor !== 'rgb(255, 255, 255)',

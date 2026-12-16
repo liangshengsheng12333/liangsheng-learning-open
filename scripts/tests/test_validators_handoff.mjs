@@ -16,7 +16,6 @@ import { fileURLToPath } from 'node:url';
 
 import { validateHandoff } from '../../lib/core/validate.ts';
 import { resourceSections } from '../../lib/core/resources.ts';
-import { fingerprintSections } from '../../lib/reach/sections.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const HANDOFF_SCHEMA = JSON.parse(fs.readFileSync(path.join(ROOT, 'schemas', 'agent-handoff.schema.json'), 'utf8'));
@@ -533,32 +532,26 @@ const MANIFEST_TEXT = [
   '',                                              // 20
 ].join('\n');
 
-test('分节：`##` 才成节、条目数与域名分布按节算、指纹只跟内容走', () => {
+test('分节：`##` 才成节、条目数与摘要文本按节算、代码块内不计入', () => {
   const sections = resourceSections(MANIFEST_TEXT);
   assert.deepEqual(sections.map((section) => section.heading),
     ['Knowledge', '易变内容的官方核对来源', 'Gaps']);
   assert.deepEqual(sections.map((section) => section.entries), [3, 1, 1], '缩进的说明不算条目');
 
-  const fingerprints = fingerprintSections(MANIFEST_TEXT);
-  assert.deepEqual(fingerprints[0].hosts,
-    [{ host: 'a.example', entries: 2 }, { host: 'b.example', entries: 1 }]);
-  assert.deepEqual(fingerprints[0].urls,
-    ['https://a.example/one', 'https://b.example/two', 'https://a.example/three']);
-  assert.deepEqual(fingerprints[2].urls, [], 'Gaps 里那条不是 http(s) 链接');
-  for (const section of fingerprints) assert.match(section.sha256, /^[0-9a-f]{64}$/);
+  const digests = sections.map((section) => sha256Text(section.digest));
+  for (const hex of digests) assert.match(hex, /^[0-9a-f]{64}$/);
 
   // 只改第一节：它的指纹变，另外两节一个字都不动。
   const edited = MANIFEST_TEXT.replace('- [B 教材](https://b.example/two)',
     '- [B 教材](https://b.example/two)\n- [C 新增](https://c.example/four)');
-  const after = fingerprintSections(edited);
-  assert.notEqual(after[0].sha256, fingerprints[0].sha256);
-  assert.equal(after[1].sha256, fingerprints[1].sha256);
-  assert.equal(after[2].sha256, fingerprints[2].sha256);
+  const after = resourceSections(edited);
+  assert.notEqual(sha256Text(after[0].digest), digests[0]);
+  assert.equal(sha256Text(after[1].digest), digests[1]);
+  assert.equal(sha256Text(after[2].digest), digests[2]);
   assert.equal(after[0].entries, 4);
 
   // 末尾多一个空行不算改动（digest 归一化掉末尾空行）。
-  assert.deepEqual(fingerprintSections(`${MANIFEST_TEXT}\n`).map((section) => section.sha256),
-    fingerprints.map((section) => section.sha256));
+  assert.deepEqual(resourceSections(`${MANIFEST_TEXT}\n`).map((section) => sha256Text(section.digest)), digests);
 
   // 代码块里的 `-` 与 `##` 都不算：示例文本不是条目、也不是小节。
   const fenced = ['## 一节', '', '```md', '- 示例条目', '## 假标题', '```', '', '- 真条目'].join('\n');
@@ -572,15 +565,20 @@ test('门禁把逐节摘要原样交回，verified 两态都如实转达', () =>
     manifest: manifestOf({ role: 'resource-scout', outputs: [{ path: 'RESOURCES.md', kind: 'file' }] }),
     files: { 'RESOURCES.md': MANIFEST_TEXT },
   });
-  const fingerprints = fingerprintSections(MANIFEST_TEXT);
-  const verified = new Set([fingerprints[0].sha256]);
+  const sections = resourceSections(MANIFEST_TEXT).map((section, idx) => ({
+    heading: section.heading,
+    entries: section.entries,
+    hosts: idx === 0 ? [{ host: 'a.example', entries: 2 }, { host: 'b.example', entries: 1 }] : [],
+    sha256: sha256Text(section.digest),
+  }));
+  const verified = new Set([sections[0].sha256]);
   const verdict = validateHandoff({
     stagePath: stage,
     manifestText: fs.readFileSync(path.join(stage, 'handoff.json'), 'utf8'),
     entries: snapshot(stage),
     expectedRole: 'resource-scout',
     schema: HANDOFF_SCHEMA,
-    sections: fingerprints.map((section) => ({
+    sections: sections.map((section) => ({
       heading: section.heading,
       entries: section.entries,
       hosts: section.hosts,
